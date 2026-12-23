@@ -5,28 +5,29 @@
 **Pedal to the medal and meddle on the metal!** Set a marker anywhere on the map and race to it against five rivals who want you off the road. Take out enough of them before the finish for bronze, silver or gold.
 
 It starts from an app on your phone, and the race clock, map route and big titles are the game's own.
-*Offline single player. Tested with GTA VI 1.0.2.1 and VISE 0.9.8.*
+
 
 ## Start a race
 
 Get in a car, set a marker on your map and open **Road Rage** on your phone.
 
-| The app | Your race | Drift handling |
-| :---: | :---: | :---: |
-| ![The Road Rage icon on the phone](docs/app_tile.jpg) | ![Distance, lives and takedown targets](docs/app.jpg) | ![Choosing the drift handling](docs/app_drift.jpg) |
-| Last icon on the home screen. | Distance, lives, targets and your best result on this route. | Press up to reach it, then left or right. |
+| Your race | Drift handling |
+| :---: | :---: |
+| ![Distance, lives and takedown targets](docs/app.jpg) | ![Choosing the drift handling](docs/app_drift.jpg) |
+| Distance, lives, targets and your best result on this route. | Press up to reach it, then left or right. |
 
 ![Get ready](docs/get_ready.jpg)
 
-The race follows the GPS route. Stray too far and you're put back on it. Traffic, police and weapons are off until it's over, and your fuel doesn't drop.
+The race follows the GPS route. Stray too far and you're put back on it. Traffic, police and weapons are disabled until it's over, and your fuel isn't used.
 
 To quit, press **Cancel event** in the app or get out of the car.
 
-## Race
+## Road? Rage!
 
 ![Rivals on the highway](docs/race.jpg)
 
-White dots are rivals, the pink one is the next checkpoint. Some race ahead and block you, the others hunt you from behind. At the bottom right: how far along the route you are, your takedowns and the next medal's target, and your time.
+White dots are rivals, the pink dot is the next checkpoint. Some rivals race ahead and block you, the others hunt you from behind. 
+There are indicators on the bottom right: how far along the route you are, your takedowns and the next medal's target, as well as elapsed time.
 
 | Slam! | Rubbin' |
 | :---: | :---: |
@@ -41,11 +42,11 @@ Slam, ram and grind rivals until they break, or push them into something solid. 
 | ![Wall Takedown](docs/wall_takedown.jpg) | ![Takedown 2 In A Row](docs/in_a_row.jpg) |
 | The camera follows the wreck while your car holds its lane. Nothing can hurt you meanwhile. | Another one within 8 seconds makes it 2, then 3 in a row, then a **Hot Streak**. |
 
-## Wrecked? Aim.
+## Wrecked? Retaliate!
 
 ![Steering your own wreck, with arrows and a timer](docs/wrecked.jpg)
 
-Your wreck isn't out of the fight. **Steer left or right** to throw it at a rival while the pink line runs out.
+Your wreck isn't out of the fight. **Steer left or right** to throw it at a rival while the timer runs out.
 
 ![Wrecking Ball](docs/wrecking_ball.jpg)
 
@@ -61,13 +62,13 @@ The app keeps your best result for every route: medal first, then takedowns, the
 
 ## Drifting
 
-At speed, **brake and steer together** to break the tail loose, then hold the slide with gas and steering. Flick the other way to swing straight into the next one.
+At speed, **brake and steer together** to break the tail loose, then hold the slide with gas and steering.
 
 | Setting | What it does |
 | --- | --- |
-| **Road Rage** | Arcade handling and drifts in races only |
-| **Always** | The same steering and drifts in any car you drive |
-| **Off** | No drifts |
+| **Road Rage** | Arcade handling and drifts in Road Rage races only |
+| **Always** | The same steering and drifts in any car you drive in free roam and missions |
+| **Off** | No drifts, base handling |
 
 ## Install
 
@@ -115,5 +116,3 @@ Too loud or too quiet? Change `sound_v` near the top of `road_rage.luau`.
 ## Credits
 
 How the app gets onto the phone comes from [OberDriver](https://github.com/armaku-mods/OberDriver) by armaku (MIT). The app's letters are [Inter](https://github.com/rsms/inter), the banners' are [Barlow Condensed](https://github.com/jpt/barlow) (both SIL Open Font License). The licences are in `scripts\road_rage`.
-
-A free fan mod, not affiliated with Rockstar Games or Take-Two.

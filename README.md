@@ -1,7 +1,5 @@
 # Road Rage
 
-![A rival flying over the bridge: Wall Takedown](docs/hero.jpg)
-
 **Pedal to the medal and meddle on the metal!** Set a marker anywhere on the map and race to it against five rivals who want you off the road. Take out enough of them before the finish for bronze, silver or gold.
 
 It starts from an app on your phone, and the race clock, map route and big titles are the game's own.

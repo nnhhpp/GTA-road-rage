@@ -72,7 +72,7 @@ At speed, **brake and steer together** to break the tail loose, then hold the sl
 
 1. Download `Road-Rage-1.0.zip` from Releases.
 2. Close the game.
-3. Unzip it into your `vodka-win64` folder, so that `scripts` merges with yours. VISE's own `scripts\lib` has to be there.
+3. Unzip it into your game folder, so that `scripts` merges with yours. VISE's own `scripts\lib` has to be there.
 4. Start the game and load your save.
 
 | File | Description |

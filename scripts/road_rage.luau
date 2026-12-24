@@ -1,4 +1,4 @@
--- Road Rage 1.0: a race where you take the others out. Offline single player, game build 1.0.2.1, VISE 0.9.8.
+-- Road Rage 1.1: a race where you take the others out. Offline single player, game build 1.0.2.1, VISE 0.9.10.
 -- Set a marker on your map, open Road Rage on your phone and press Begin: the race follows the GPS route to it.
 -- Cancel event in the app, or getting out, ends it. The app also has the drift handling: in races, always or off.
 -- Your numbers are kept in .data/road_rage.json next to this script.
@@ -83,6 +83,7 @@ local TUNE = {
     strong = 1, -- the game's "strong" setting for your car and the rivals
     progress = 1, -- how much of the way is behind you, in percent, above the takedowns
     wasted = 1, -- out of lives: 1 = your car blows up with you in it, 0 = only the end screen
+    effects = 1.0, -- how strong the picture changes on takedowns and wrecks (0 = not at all)
     sound = 1, sound_v = 0.8, -- your own sounds in road_rage/sounds (0 = off) and how loud, up to 4
     rumble = 1.0, -- how strong the controller shakes when cars hit (0 = off)
     explode = 0.4, burn = 0.3, -- this part of the wrecked rivals blows up, this part catches fire, the rest just lies there; a Hot streak always blows up
@@ -392,8 +393,9 @@ local function route_track(): string?
     return nil
 end
 
-local function probe(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number): (number?, number, number)
-    local ok, id = try("SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE", "v3,v3,i32,h,i32->i32", x1, y1, z1, x2, y2, z2, 1, you, 4)
+-- what: 1 = the fixed world, 17 = loose objects too, such as plastic barriers and signs
+local function probe(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, what: number?): (number?, number, number)
+    local ok, id = try("SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE", "v3,v3,i32,h,i32->i32", x1, y1, z1, x2, y2, z2, what or 1, you, 4)
     if not ok then
         return nil, 0, 0
     end
@@ -1358,7 +1360,7 @@ end
 -- How a takedown is filmed. Each time another mix: when time slows down, stops or runs on, where the camera cuts, and from where it looks.
 -- The race goes on meanwhile: your car keeps its lane by itself and can't be hurt.
 local View = (function()
-    local M = { on = false, scale = 1.0, secs = 0.0 }
+    local M = { on = false, scale = 1.0, secs = 0.0, at = -1.0 }
     -- Seconds and speed of time, one after the other. 0.03 is as good as standing still.
     local TAKES = {
         { { 0.5, 0.5 }, { 0.8, 0.12 }, { 1.3, 0.4 } },
@@ -1426,21 +1428,39 @@ local View = (function()
         end
         return s
     end
-    -- Nothing solid between the camera and the wreck.
+    local FIXED = { roadside = true, far = true } -- the camera stands still
+    -- Is something between the camera and the wreck? Its own lost parts, right next to it, don't count.
+    local function hidden(cx: number, cy: number, cz: number, x: number, y: number, z: number): boolean
+        local hx, hy, hz = probe(cx, cy, cz, x, y, z + 0.3, 17) -- low, or it burns behind a wall with only its roof in sight
+        return hx ~= nil and (hx - x) ^ 2 + (hy - y) ^ 2 + (hz - z - 0.3) ^ 2 > 2.8 * 2.8
+    end
+    -- Is a car about to drive into a camera that stands still?
+    local function run_over(car: string, x: number, y: number): boolean
+        local bx, by = pos(car)
+        local vx, vy = vel(car)
+        local d = math.sqrt((bx - x) ^ 2 + (by - y) ^ 2)
+        local comes = ((x - bx) * vx + (y - by) * vy) / math.max(d, 0.1) * M.scale -- how fast it comes closer
+        return comes > 2 and d < 4 + comes * 0.12
+    end
+    -- Nothing solid between the camera and the wreck, now and in a moment.
     local function clear(r: Rival, s: any): boolean
         local x, y, z = pos(r.car)
-        for _, q in { 0.0, 0.8 } do
+        local vx, vy = vel(r.car)
+        for _, q in { 0.0, 0.8, 1.6 } do
             local cx, cy, cz = SHOTS[s.name](r, q, s)
-            if probe(x, y, z + 0.9, cx, cy, cz) ~= nil or probe(cx, cy, cz + 0.5, cx, cy, cz - 0.25) ~= nil then
+            if FIXED[s.name] then -- the wreck comes by at about a third of its speed
+                x, y = x + vx * 0.25 * q, y + vy * 0.25 * q
+            end
+            if hidden(cx, cy, cz, x, y, z) or probe(cx, cy, cz + 0.5, cx, cy, cz - 0.25, 17) ~= nil then
                 return false
             end
         end
         return true
     end
-    local function pick(r: Rival, wish: string?, left: number)
+    local function pick(r: Rival, wish: string?, left: number, rides: boolean?) -- rides: only shots that move along
         for try_n = 1, 9 do
             local name = if try_n == 1 and wish ~= nil then wish else NAMES[math.random(#NAMES)]
-            if name ~= last_shot then
+            if name ~= last_shot and not (rides and FIXED[name]) then
                 local s = draw_lots(name, r, left)
                 if clear(r, s) then
                     shot, shot_at, last_shot = s, clock, name
@@ -1457,13 +1477,36 @@ local View = (function()
         if cam == nil or r == nil or shot == nil or not alive(r.car) then
             return
         end
-        local q = clock - shot_at
-        local x, y, z, wide = SHOTS[shot.name](r, math.min(q, 2), shot)
         local tx, ty, tz = pos(r.car)
+        local q, x, y, z, wide, e = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+        for look = 1, 2 do
+            q = clock - shot_at
+            e = if q < 1.2 then q else 1.2 + 0.8 * (1 - math.exp((1.2 - q) / 0.8)) -- the glide comes to rest slowly
+            x, y, z, wide = SHOTS[shot.name](r, e, shot)
+            if look == 2 or q < 0.35 then
+                break
+            end
+            -- Another angle when a wall gets in between, or before a car drives into the camera.
+            shot.hidden = if hidden(x, y, z, tx, ty, tz) then (shot.hidden or 0) + 1 else 0
+            local close = false
+            if FIXED[shot.name] then
+                close = run_over(r.car, x, y) or run_over(you :: string, x, y)
+                for _, o in rivals do
+                    close = close or alive(o.car) and run_over(o.car, x, y)
+                end
+            end
+            if not (shot.hidden > 2 or close) then
+                break
+            end
+            pick(r, nil, math.max((slow_until or clock) - clock, 0.3), true)
+        end
+        local _, _, ground = probe(x, y, math.max(z, tz) + 1.2, x, y, z - 1)
+        local lift = if ground ~= 0 then math.max(ground + 0.45 - z, 0) else 0 -- never in the ground on a slope
+        shot.lift = if shot.old then shot.lift + (lift - shot.lift) * 0.35 else lift
         local shake = 0.03 * M.scale
-        move_cam(x + math.sin(clock * 31) * shake, y + math.sin(clock * 27) * shake, z + math.sin(clock * 37) * shake, tx, ty, tz + 0.3, shot.old ~= true)
+        move_cam(x + math.sin(clock * 31) * shake, y + math.sin(clock * 27) * shake, z + shot.lift + math.sin(clock * 37) * shake, tx, ty, tz + 0.3, shot.old ~= true)
         shot.old = true
-        try("CAMERA::SET_CAM_FOV", "i32,f32->", cam, wide - 1.5 * math.min(q, 2))
+        try("CAMERA::SET_CAM_FOV", "i32,f32->", cam, wide - 1.5 * e)
     end
     local function beat()
         n += 1
@@ -1508,9 +1551,10 @@ local View = (function()
         safe_until = math.max(safe_until, clock + M.secs + 1.2)
     end
     function M.step()
-        if not M.on then
+        if not M.on or M.at == clock then -- once a frame
             return
         end
+        M.at = clock
         while n < #beats and clock >= next_at do
             beat()
         end
@@ -2212,12 +2256,82 @@ end)()
 
 local Combo = { n = 0, at = -100.0 }
 local down_at: number? = nil -- since when you are wrecked
-local After = { on = false, n = 0, used = 0.0, more = 0.0, v = 0.0, near = {} :: { [string]: boolean }, hit = function() end } -- Wrecking Ball, see further down
+
+-- The whole picture on a takedown and on your own wreck, with the game's own picture values: a kick of colour fringes at the edges, then a tint
+-- that stays as long as the shot does. A takedown is pink and rich, your own wreck pale, and red when a rival did it. No flashing.
+local Effects = (function()
+    local M = {}
+    -- kick: colour fringes; colour: 1 = the game's, 0 = grey; g, b: how much green and blue is left at the kick, and after it
+    local LOOKS = {
+        takedown = { kick = 0.45, colour = 1.45, g = 0.55, b = 0.85, g2 = 0.92, b2 = 0.98 },
+        wreckingball = { kick = 0.6, colour = 1.6, g = 0.45, b = 0.8, g2 = 0.88, b2 = 0.97 },
+        wrecked = { kick = 0.7, colour = 0.2, g = 1.0, b = 1.0, g2 = 1.0, b2 = 1.0 },
+        takendown = { kick = 0.7, colour = 0.35, g = 0.35, b = 0.4, g2 = 0.72, b2 = 0.74 },
+    }
+    local held: { [string]: boolean } = {}
+    local look: any = nil
+    local began, level, more = 0.0, 0.0, 1.0
+    local function hold(name: string, value: number, neutral: number)
+        if math.abs(value - neutral) > 0.004 then
+            local ok, set = try("VISE::_SET_TIMECYCLE_VAR_OVERRIDE", "u32,f32->b", vise.joaat(name), value)
+            if ok and set == true then
+                held[name] = true
+            end
+        elseif held[name] then
+            held[name] = nil
+            try("VISE::_CLEAR_TIMECYCLE_VAR_OVERRIDE", "u32->b", vise.joaat(name))
+        end
+    end
+    -- n: which takedown in a row
+    function M.start(name: string, n: number)
+        if TUNE.effects > 0 then
+            look, began, level = LOOKS[name], clock, 1.0
+            more = TUNE.effects * (1 + 0.12 * math.min(n - 1, 3))
+        end
+    end
+    function M.step(dt: number, lasting: boolean)
+        if look == nil then
+            return
+        end
+        local t = clock - began
+        if t > 0.5 and not lasting then
+            level = math.max(level - dt / 0.35, 0)
+        end
+        local kick = math.exp(-4.5 * t)
+        local stay = level * math.min(t / 0.12, 1) * more
+        local function tint(first: number, after: number): number
+            return math.max(1 + ((after - 1) + (first - after) * kick) * stay, 0)
+        end
+        hold("chrom_aberration_coeff", look.kick * kick * level * more, 0)
+        hold("postfx_desaturation", math.max(1 + (look.colour - 1) * stay, 0), 1)
+        hold("postfx_correct_col_g", tint(look.g, look.g2), 1)
+        hold("postfx_correct_col_b", tint(look.b, look.b2), 1)
+        if level <= 0 then
+            look = nil
+        end
+    end
+    function M.stop()
+        look = nil
+        for name in held do
+            try("VISE::_CLEAR_TIMECYCLE_VAR_OVERRIDE", "u32->b", vise.joaat(name))
+        end
+        held = {}
+    end
+    return M
+end)()
+
+local After = { on = false, n = 0, from = -100.0, used = 0.0, more = 0.0, v = 0.0, near = {} :: { [string]: boolean }, hit = function() end } -- Wrecking Ball, see further down
 local function wreck(r: Rival, credit: boolean, why: string)
-    if credit and After.on and After.used > 0.15 then
-        why = "wreckingball"
-        credit = After.n < TUNE.after_most -- more than that don't count: a medal for losing a life would be too cheap
-        After.n += 1
+    local quiet = false
+    if credit and down_at ~= nil then
+        if After.on and After.used > 0.15 and After.near[r.car] ~= true then
+            why = "wreckingball"
+            credit = After.n < TUNE.after_most -- more than that don't count: a medal for losing a life would be too cheap
+            After.n += 1
+        else -- the one that took you down, or a crash you had no hand in. Your own hit from just before still counts, but "Taken down" stays
+            credit = r.hurt_at <= After.from and After.from - r.hurt_at < TUNE.credit_s
+            quiet = true
+        end
     end
     local at = table.find(rivals, r)
     if at ~= nil then
@@ -2255,7 +2369,10 @@ local function wreck(r: Rival, credit: boolean, why: string)
         r.fate = if Combo.n > 3 or lot < TUNE.explode then "explodes" elseif lot < TUNE.explode + TUNE.burn then "burns" else "lies there"
         local walled = why == "grind" or why == "crashed" or why == "head-on"
         local banner = if why == "wreckingball" then "wreckingball" elseif Combo.n > 3 then "hotstreak" elseif Combo.n > 1 then "takedown" .. Combo.n elseif walled then "walltakedown" else "takedown"
-        local moving = Banner.show(banner, true, Combo.n, if View.on then math.max((slow_until or clock) - clock, 1.8) else nil)
+        local moving = quiet or Banner.show(banner, true, Combo.n, if View.on then math.max((slow_until or clock) - clock, 1.8) else nil)
+        if not quiet then
+            Effects.start(if why == "wreckingball" then why else "takedown", Combo.n)
+        end
         if moving then
             if shown ~= nil then
                 pcall(vise.gameui.cancel, shown)
@@ -2559,7 +2676,7 @@ local function drive_rival(r: Rival, dt: number, x: number, y: number, z: number
     end
     if r.nose and r.peak > 11 and r.peak - bv > 8 and bv < 0.55 * r.peak and clock - r.placed_at > 1 then
         local since = clock - math.max(r.hurt_at, r.met_at)
-        local into_you = gap < 0 and clock - r.met_at < 0.4 -- its front met your back: no takedown
+        local into_you = clock - r.met_at < 0.4 and (gap < 0 or r.its_part > r.your_part) -- it drove into you: no takedown
         r.peak = bv
         if since < TUNE.send_s and not into_you then
             wreck(r, true, "head-on")
@@ -2903,7 +3020,7 @@ function After.hit() -- time to see it
 end
 function After.begin()
     After.on = TUNE.after > 0 and Lives.left > 0
-    After.used, After.more, After.v, After.n = 0, 0, before_v, 0
+    After.used, After.more, After.v, After.n, After.from = 0, 0, before_v, 0, clock
     table.clear(After.near)
     for _, r in rivals do
         local ok, now = try("ENTITY::IS_ENTITY_TOUCHING_ENTITY", "h,h->b", you, r.car)
@@ -2974,6 +3091,7 @@ local function wreck_you(why: string)
         down_at += TUNE.after_s
         slow_until = clock + TUNE.down_s + TUNE.after_s
     end
+    Effects.start(if by then "takendown" else "wrecked", 1)
     if Banner.show(if by then "takendown" else "wrecked", true) then
         if shown ~= nil then
             pcall(vise.gameui.cancel, shown)
@@ -3289,6 +3407,7 @@ local function stop(why: string)
     run += 1
     on, busy = false, false
     Banner.stop()
+    Effects.stop()
     Intro.left, Intro.ending = 0, 0
     Respawn.at, Respawn.quiet = nil, 0
     Board.close()
@@ -3564,6 +3683,15 @@ local function dying(): boolean
     return false
 end
 
+-- The game shows its own health bar as soon as you are hurt. In a race only the lives count.
+local function full_health()
+    local ok, most = try("ENTITY::GET_ENTITY_MAX_HEALTH", "h,b->i32", me(), false)
+    local ok2, now = try("ENTITY::GET_ENTITY_HEALTH", "h->i32", me())
+    if ok and ok2 and now > 0 and now < most then
+        try("ENTITY::SET_ENTITY_HEALTH", "h,i32,h,b,b->", me(), most, me(), false, false)
+    end
+end
+
 local function tick(dt: number)
     if dying() then
         return
@@ -3579,6 +3707,7 @@ local function tick(dt: number)
     end
     if Lives.stage == 0 then -- also while you are wrecked: else the game says "Engine destroyed" and offers to tow the car
         try("VEHICLE::SET_VEHICLE_ENGINE_HEALTH", "h,f32->", car, 1.0)
+        full_health()
     end
     if down_at == nil then
         soft("VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE", "h,f32->", car, TUNE.power)
@@ -4861,6 +4990,7 @@ vise.on_tick(function(dt: number)
     Sparks.step(dt)
     Banner.load_step()
     Banner.step()
+    Effects.step(dt, down_at ~= nil and not Respawn.placed or slow_until ~= nil)
     Course.pin_back()
     if busy then
         return
@@ -4892,9 +5022,10 @@ vise.on_unload(function()
     stop("unload")
     Roam.leave()
     pcall(GameUI.map.remove_style, "road_rage_rival")
+    Effects.stop()
     Held.release()
 end)
 
-log("1.0 loaded")
+log("1.1 loaded")
 
 

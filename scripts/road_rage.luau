@@ -1,5 +1,6 @@
--- Road Rage 1.1: a race where you take the others out. Offline single player, game build 1.0.2.1, VISE 0.9.10.
--- Set a marker on your map, open Road Rage on your phone and press Begin: the race follows the GPS route to it.
+-- Road Rage 1.2: a race where you take the others out. Offline single player, game build 1.0.2.1, VISE 1.2.6.
+-- Races: drive to a race icon on your map, stop there and hold gas and brake for two seconds.
+-- Or set a marker on your map, open Road Rage on your phone and press Begin: the race follows the GPS route to it.
 -- Cancel event in the app, or getting out, ends it. The app also has the drift handling: in races, always or off.
 -- Your numbers are kept in .data/road_rage.json next to this script.
 
@@ -10,14 +11,16 @@ local TUNE = {
     push = 22.0, brake = 16.0, -- how hard rivals change speed, m/s each second
     -- racers ahead
     catch_v = 5.0, -- they let you come this much closer each second
-    ease_v = 13.0, -- and never drive more than this much slower than you
-    ahead_1 = 0.0, ahead_2 = 7.0, ahead_3 = 38.0, -- how close the racers ahead come down to you, nearest first: two of them beside you
+    slower = 0.1, -- on fast roads racers ahead are at least this much slower than you until you are near them
+    ease_v = 17.0, -- and never drive more than this much slower than you
+    ahead_1 = 0.0, ahead_2 = 7.0, ahead_3 = 38.0, ahead_fast = 15.0, -- how close the racers ahead come down to you, nearest first: two of them beside you; the third comes down to ahead_fast on fast roads
     behind_1 = 13.0, behind_2 = 30.0, -- the same for the chasers
     beside = 3.5, -- metres to your side for those two
-    tough = 1.32, -- rivals' health, 1 = 100
+    tough = 1.12, -- rivals' health, 1 = 100
     steady = 1.0, -- keeps cars upright and on the road after bumping a railing (0 = the game's)
     slide = 0.94, -- a shallow bump against a railing keeps this much of the speed along the road (0 = the game's: cars snag and stop)
     sparks = 1.0, -- how many sparks fly when cars or railings touch, on top of the game's own (0 = none)
+    arrow_size = 2.6, arrow_up = 1.4, arrow_gap = 5.0, arrow_turn = 30.0, arrow_far = 220.0, -- arrows at the bends (0 = none): size, height of the middle, metres apart, from which turn in degrees, from how far ahead
     banners = 1, -- our moving banners for takedowns, slams, air ...; 0 = the game's notices
     banner_size = 1.0, -- their size
     callouts = 0, -- 1 = a notice for every Shunt, Slam, Grind ...; 0 = only named in the takedown title
@@ -29,6 +32,8 @@ local TUNE = {
     ram_v = 9.0, -- how much faster than you a ram comes in
     slam_v = 6.0, -- sideways slam, m/s
     attack_s = 6.0, rest_s = 2.5,
+    slow_v = 18.0, slow_s = 2.5, slow_full = 4.0, -- slower than this (m/s, less in tight bends) for slow_s seconds: chasers attack more and harder, at the most slow_full seconds later (slow_v 0 = off)
+    traffic = 0.1, -- how much traffic there is in a race (1 = as usual, 0 = none)
     -- damage
     hp = 100.0, dmg_min = 8.0, dmg_from_v = 1.5, dmg_per_v = 4.0,
     dmg_yours = 1.0, dmg_its = 0.35, -- your hits count more than theirs
@@ -40,25 +45,26 @@ local TUNE = {
     cam = 1, -- takedown camera: 1 = cut to the wreck, 0 = stay with your car
     slow = 0.3, slow_s = 1.8, -- slow motion when the camera stays with you; the rest is in View
     cam_gap_s = 5.0, -- no second cut within this time
-    grip = 3.9, -- how fast your car's direction of travel follows its nose (0 = the game's handling)
+    grip = 3.2, -- how fast your car's direction of travel follows its nose (0 = the game's handling)
     grip_handbrake = 0.8,
     down = 0.55, -- extra weight on the wheels at speed, in g at 50 m/s
     friction = 1.35, -- tyre friction (1 = normal)
-    power = 1.6, -- your engine
-    turn = 0.46, -- lighter steering: full lock turns the car at least this fast at speed, rad/s (0 = the game's)
+    power = 1.6, -- your engine: this much on top (1 = double)
+    turn = 0.38, -- lighter steering: full lock turns the car at least this fast at speed, rad/s (0 = the game's)
     -- drift: brakes and steering together at speed bring the tail round; switched on the phone
-    drift_brake = 0.35, drift_steer = 0.3, drift_v = 19.0, -- from this much brake, stick and speed (m/s) on
+    drift_brake = 0.42, drift_steer = 0.36, drift_v = 19.0, -- from this much brake, stick and speed (m/s) on
     drift_torque = 10.3, drift_gas = 0.25, -- how hard a drift swings the tail out, rad/s2, and the part of it that comes from the gas
     drift_back = 9.2, drift_damp = 4.8, drift_max = 42.0, -- what pulls it back; near this angle (degrees) it stops growing by itself
-    drift_side = 46.0, drift_nose = 20.0, -- how much your way bends to where the nose points, m/s2: from the slide, and at once from the stick
+    drift_side = 39.0, drift_nose = 16.5, -- how much your way bends to where the nose points, m/s2: from the slide, and at once from the stick
     drift_soft = 8.5, -- the tail never speeds up or slows down harder than this, rad/s2
     drift_ease = 1.8, -- coming back to straight: turning speed allowed per radian still to go (higher = snappier)
     turn_soft = 6.0, -- without a drift: how fast the turning can change, rad/s2
     wheel_s = 0.08, -- without a drift: the wheel takes this long to follow the key or stick
-    drift_first = 0.9, drift_rate = 0.7, drift_rise = 0.75, drift_resist = 1.8, -- the start: first push and the fastest the tail goes out, rad/s, seconds until it has its full force, and how much the tail resists until then
+    drift_first = 0.75, drift_rate = 0.6, drift_rise = 0.75, drift_resist = 1.8, -- the start: first push and the fastest the tail goes out, rad/s, seconds until it has its full force, and how much the tail resists until then
     drift_link = 0.7, drift_over = 1.1, -- seconds after a slide in which the stick alone starts one to the other side; how fast the tail may swing across, rad/s
     drift_counter = 1.05, -- how hard steering against it brings the tail back
     drift_bend = 1.5, -- never faster than this, rad/s
+    hand_bend = 0.45, hand_tail = 0.3, hand_slow = 5.0, hand_v = 14.0, -- the handbrake in a drift: this much tighter, the tail further out, speed lost (m/s2); with the stick it starts a drift from this speed on (m/s)
     drift_low = 22.0, drift_pull = 7.0, -- below this speed (m/s) the tail gets calmer, a small slide ends by itself and the gas pulls (m/s2)
     drift_wild = 0.8, -- unrest from the road
     drift_regain = 0.8, drift_cost = 8.0, drift_kick = 0.22, drift_vary = 0.25, -- this part of the speed lost to the angle comes back as the car straightens on the gas
@@ -75,25 +81,26 @@ local TUNE = {
     grind = 14.0, -- damage per second while you press a rival against a wall
     markers = 1, -- the game's own mission marker on each rival, in the world (not when it is close) and on the map
     checkpoints = 500.0, -- metres between the checkpoints on the route (0 = none, the pin stays)
-    route_line = 1, -- the pink line to the next checkpoint (0 = off)
-    dot = 450.0, -- the pink dot at the next checkpoint shows from this many metres (0 = none)
+    route_line = 1, -- the pink line along the race (0 = off)
+    dot = 450.0, -- the pink dot at the start of a race shows from this many metres (0 = none)
     lives_km = 0.65, lives_min = 4, lives_max = 11, -- your lives: this many per km, within these limits
     broken = 1, -- cars lose windows, doors, bonnet and boot as they are hit; engine and wheels stay whole (0 = off)
     dents = 10.0, -- how deep real dents look (1 = the game's; its own races use 5 to 10)
     strong = 1, -- the game's "strong" setting for your car and the rivals
-    progress = 1, -- how much of the way is behind you, in percent, above the takedowns
+    progress = 1, -- how much of the way is behind you, in percent, in the game's box at the top
     wasted = 1, -- out of lives: 1 = your car blows up with you in it, 0 = only the end screen
     effects = 1.0, -- how strong the picture changes on takedowns and wrecks (0 = not at all)
     sound = 1, sound_v = 0.8, -- your own sounds in road_rage/sounds (0 = off) and how loud, up to 4
     rumble = 1.0, -- how strong the controller shakes when cars hit (0 = off)
     explode = 0.4, burn = 0.3, -- this part of the wrecked rivals blows up, this part catches fire, the rest just lies there; a Hot streak always blows up
     combo_s = 8.0, -- a takedown this soon after the last one makes a combo: 2x, 3x, then Hot streak (0 = off)
-    bars = 0.143, -- the dark bar along the top on takedowns and your own wrecks, part of the screen height (0 = none)
+    bars = 0.16, -- height of the black bar at the top on takedowns and wrecks, in screen heights (0 = none); the progress box under it ends at 0.155
     bronze = 0.64, silver = 1.28, gold = 1.92, -- takedowns per km for each medal
+    race_hold = 2.0, race_near = 25.0, -- at a race start: gas and brake held for this many seconds, this close to it (m)
     intro = 4.4, -- seconds of camera shots at the start (0 = none)
     your_hp = 91.5, dmg_you = 4.0, dmg_wall = 2.0, heal = 4.0, -- what rivals and walls do to you per m/s; healing per second
     crash_v = 18.0, crash_part = 0.32, reset_s = 1.2, -- losing more than crash_v at once wrecks you at once
-    down_slow = 0.45, down_s = 2.0, after = 7.0, after_s = 0.8, after_most = 1, -- Wrecking Ball: how fast the stick pushes your wreck sideways (m/s), extra seconds to watch, takedowns that count per wreck
+    down_slow = 0.3, down_s = 2.9, after = 7.0, after_s = 0.8, after_most = 1, -- Wrecking Ball: how fast the stick pushes your wreck sideways (m/s), extra seconds to watch, takedowns that count per wreck
     -- how long you watch your own wreck (real seconds)
     leash = 50.0, -- this far from the route: back on it
     look_s = 2.6, look_min = 60.0, -- the point on the road a rival's driver looks at: this many seconds ahead
@@ -106,6 +113,7 @@ local MODELS = {
 }
 local DRIVER = "0x203B84A16BA6BC77" -- mechanic
 local GameUI = require("game_ui")
+local Shapes = require("road_rage_shapes")
 local N = vise.native.call
 local function try(name: string, sig: string, ...: any): (boolean, any, any, any)
     return pcall(N, name, sig, ...)
@@ -122,7 +130,7 @@ type Rival = {
     blown: boolean, fate: string?, boom_at: number?, stuck: number, off: number, placed_at: number, behind: number, hurt_at: number, flee_until: number,
     touch_for: number, said: boolean, dropped: number, dropped_at: number,
     wander: number, wander_to: number, pace: number, mood: string, mood_until: number, pick_at: number, slot: number, beside: number, how: string,
-    peak: number, nose: boolean, met_at: number,
+    peak: number, nose: boolean, met_at: number, lost: number?,
 }
 
 local on, busy = false, false
@@ -458,7 +466,7 @@ local NO_WEAPONS = {}
 for _, n in {
     "INPUT_ATTACK", "INPUT_ATTACK2", "INPUT_AIM", "INPUT_VEH_ATTACK", "INPUT_VEH_ATTACK2", "INPUT_VEH_AIM",
     "INPUT_VEH_PASSENGER_ATTACK", "INPUT_VEH_PASSENGER_AIM", "INPUT_VEH_SELECT_NEXT_WEAPON", "INPUT_VEH_SELECT_PREV_WEAPON",
-    "INPUT_SELECT_WEAPON", "INPUT_VEH_DRIVEBY",
+    "INPUT_SELECT_WEAPON", "INPUT_VEH_DRIVEBY", "INPUT_OPEN_WHEEL_MENU", "INPUT_VEH_TOGGLE_HOLSTER", "INPUT_TOGGLE_HOLSTER",
 } do
     table.insert(NO_WEAPONS, vise.joaat(n))
 end
@@ -482,23 +490,34 @@ end
 -- The gun stays put away: switching the buttons off alone still let you aim.
 local UNARMED = vise.joaat("WEAPON_UNARMED")
 local HELD = buffer.create(16)
-local function hands_empty()
-    local ok = soft("WEAPON::GET_CURRENT_PED_WEAPON", "h,buf,i32,b->b", me(), HELD, 0, true)
+-- ped: who began the race. Everything the race does to a character goes to this one, also when you switch to the other.
+-- cut: ends the race when the game has other plans; true when it did.
+-- god, car_god, engine, body, fuel: how it was before the race. riders: who else sits in the car; safe_till: how long they are kept from harm after WASTED.
+local Racer = { ped = nil :: string?, cut = nil :: any, god = false, car_god = false, engine = 1.0, body = 1.0, fuel = 1.0, riders = {} :: { { ped: string, god: boolean } }, safe_till = 0.0,
+    owed = nil :: string?, owed_at = 0.0 } -- owed: the car that still gets its old wear back
+local function hands_empty(ped: string)
+    local ok = soft("WEAPON::GET_CURRENT_PED_WEAPON", "h,buf,i32,b->b", ped, HELD, 0, true)
     if ok and buffer.readu32(HELD, 0) ~= UNARMED then
-        soft("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", me(), UNARMED, true, 0, false, false, 0)
+        soft("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", ped, UNARMED, true, 0, false, false, 0)
     end
 end
 
+-- The game's own cars on the route, a few of them. Seen every 0.6 s; in between they are where their speed takes them.
+type Other = { s: number, lat: number, v: number, t: number, still: number }
+local Traffic = { open = false, list = {} :: { [string]: Other } }
+-- Driving slowly to be safe: the risk grows from 0 to 1.
+local Slow = { t = 0.0, risk = 0.0 }
 local most_wanted: number? = nil -- the game's own limit, given back after the race
 local function environment(first: boolean)
     if first then
         env_on = true
+        Traffic.open, Traffic.list, Slow.t, Slow.risk = false, {}, 0, 0
         if most_wanted == nil then
             local ok, most = try("PLAYER::GET_MAX_WANTED_LEVEL", "->i32")
             most_wanted = if ok and type(most) == "number" then most else 5
         end
         try("PLAYER::SET_MAX_WANTED_LEVEL", "i32->", 0)
-        try("VEHICLE::_SET_VEHICLE_DENSITY_MULTIPLIER_CAP", "f32->", 0.0)
+        try("VEHICLE::_SET_VEHICLE_DENSITY_MULTIPLIER_CAP", "f32->", TUNE.traffic)
         try("VEHICLE::_CLEAR_AMBIENT_VEHICLE_POPULATION", "->")
         try("VEHICLE::_CLEAR_AMBIENT_ROAD_POPULATION", "->")
     end
@@ -506,14 +525,18 @@ local function environment(first: boolean)
         "SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", "_SET_VEHICLE_DENSITY_MULTIPLIER_ON_ROADS_THIS_FRAME",
         "SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", "SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME",
     } do
-        try("VEHICLE::" .. n, "f32->", 0.0)
+        try("VEHICLE::" .. n, "f32->", if Traffic.open and n ~= "SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME" then TUNE.traffic else 0.0)
     end
-    if TUNE.weapons == 0 then
-        hands_empty()
+    if TUNE.weapons == 0 and Racer.ped ~= nil and me() == Racer.ped then
+        hands_empty(Racer.ped)
+        local ok, off = soft("WEAPON::_IS_WEAPON_SELECTION_DISABLED_FOR_PED", "h->b", Racer.ped)
+        if not ok or off ~= true then
+            soft("WEAPON::_DISABLE_WEAPON_SELECTION_FOR_PED", "h,b,i32->", Racer.ped, true, 0) -- as the game does it at the bed
+        end
         for _, c in NO_WEAPONS do
             soft("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, c, true)
         end
-        soft("PLAYER::DISABLE_PLAYER_FIRING", "i32,b->", 0, true)
+        soft("PLAYER::DISABLE_PLAYER_FIRING", "->") -- for this frame
     end
     try("PLAYER::CLEAR_PLAYER_WANTED_LEVEL", "h->", me())
 end
@@ -528,7 +551,7 @@ local function environment_back()
         most_wanted = nil
     end
     no_emergency(false)
-    try("PLAYER::DISABLE_PLAYER_FIRING", "i32,b->", 0, false)
+    soft("WEAPON::_ENABLE_WEAPON_SELECTION_FOR_PED", "h,b->", if alive(Racer.ped) then Racer.ped else me(), true)
     try("VEHICLE::_SET_VEHICLE_DENSITY_MULTIPLIER_CAP", "f32->", 1.0)
 end
 
@@ -578,7 +601,7 @@ local STEER = vise.joaat("INPUT_VEH_MOVE_LR")
 -- wobbles but doesn't spin by itself; full lock with the brakes on still does.
 local Drift = { on = false, side = 0.0, ended = -100.0, t = 0.0, v = 0.0, dir = 0.0, swing = 0.0, stick = 0.0, out = 0.0, most = 0.0, air = 0.0,
     amount = 0.0, idle = 0.0, pool = 0.0, kick = 0.0, luck = 0.0, exit = 0.0,
-    calm = 0.0, wheel = 0.0, yaw = 0.0 }
+    calm = 0.0, wheel = 0.0, yaw = 0.0, hand = 0.0 }
 local GAS_PEDAL, BRAKE_PEDAL = vise.joaat("INPUT_VEH_ACCELERATE"), vise.joaat("INPUT_VEH_BRAKE")
 function Drift.stop(why: string)
     if Drift.on then
@@ -588,15 +611,16 @@ function Drift.stop(why: string)
         Drift.ended = if why == "straight" or why == "let go, slow" then clock else -100
     end
 end
-function Drift.step(dt: number, car: string, vx: number, vy: number, vz: number, v: number, h: number, steer: number): boolean
+function Drift.step(dt: number, car: string, vx: number, vy: number, vz: number, v: number, h: number, steer: number, pulled: boolean): boolean
     local _, gas = try("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", 0, GAS_PEDAL)
     local _, brake = try("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", 0, BRAKE_PEDAL)
     gas, brake = if type(gas) == "number" then gas else 0, if type(brake) == "number" then brake else 0
     local real = math.atan2(-vx, vy)
     if not Drift.on then
         local flick = clock - Drift.ended < TUNE.drift_link and gas > 0.2 and -steer * Drift.side < -0.2 -- right after a slide: over to the other side
-        if Settings.drift == "off" or v < (if flick then 13 else TUNE.drift_v)
-            or not flick and (brake < TUNE.drift_brake or math.abs(steer) < TUNE.drift_steer) then
+        local by_hand = pulled and math.abs(steer) >= TUNE.drift_steer
+        if Settings.drift == "off" or v < (if flick then 13 elseif by_hand then TUNE.hand_v else TUNE.drift_v)
+            or not flick and not by_hand and (brake < TUNE.drift_brake or math.abs(steer) < TUNE.drift_steer) then
             return false
         end
         Drift.on, Drift.t, Drift.v, Drift.dir, Drift.most, Drift.stick = true, if flick then TUNE.drift_rise else 0, v, real, 0, 0
@@ -604,9 +628,10 @@ function Drift.step(dt: number, car: string, vx: number, vy: number, vz: number,
         Drift.ended = -100
         Drift.amount, Drift.idle, Drift.pool, Drift.kick, Drift.exit = 0, 0, 0, 0, 0
         Drift.luck = math.random() * 100
-        Drift.calm = 0
+        Drift.calm, Drift.hand = 0, 0
     end
     dt = math.min(dt, 0.05)
+    Drift.hand += ((if pulled then 1 else 0) - Drift.hand) * math.min(dt / 0.12, 1)
     Drift.t += dt
     -- Left is positive: slip is how far the nose points left of the way it travels.
     local slip = turn_between(h, real)
@@ -648,7 +673,7 @@ function Drift.step(dt: number, car: string, vx: number, vy: number, vz: number,
     Drift.amount += (want - Drift.amount) * math.min(dt / (if calm then 0.08 else 0.17), 1)
     -- No two alike: the brakes throw the tail out further for a second, and it wanders a little.
     Drift.kick = math.max(Drift.kick - dt / 1.2, brake)
-    local big = if against then 1 else 1 + TUNE.drift_kick * Drift.kick + TUNE.drift_vary * math.clamp(math.noise(clock * 0.9, Drift.luck, 0.37) * 2, -1, 1)
+    local big = if against then 1 else 1 + TUNE.drift_kick * Drift.kick + TUNE.drift_vary * math.clamp(math.noise(clock * 0.9, Drift.luck, 0.37) * 2, -1, 1) + TUNE.hand_tail * Drift.hand
     local most = math.rad(TUNE.drift_max) * (0.5 + 0.5 * big)
     local fades = if Drift.amount * slip > 0 then math.max(1 - (slip / most) ^ 2, 0) else 1
     local rise = math.clamp(Drift.t / math.max(TUNE.drift_rise, 0.01), 0, 1) -- the tail comes out evenly instead of jumping
@@ -665,16 +690,18 @@ function Drift.step(dt: number, car: string, vx: number, vy: number, vz: number,
             turn -= math.sign(Drift.swing) * over * 8
         end
     end
-    local fast = math.abs(Drift.swing) - (if Drift.t > TUNE.drift_rise + 0.2 then TUNE.drift_over else TUNE.drift_rate)
+    local fast = math.abs(Drift.swing) - (if Drift.t > TUNE.drift_rise + 0.2 then TUNE.drift_over else TUNE.drift_rate * (1 + 0.6 * Drift.hand))
     if Drift.swing * slip >= 0 and fast > 0 then
         turn -= math.sign(Drift.swing) * fast * 14 -- outwards at an even speed
     end
     Drift.swing += math.clamp(turn, -TUNE.drift_soft, TUNE.drift_soft) * dt
     local side = math.sin(slip)
     local nose = 0.7 + 0.3 * math.clamp(stick * slip / 0.2, -1, 1) -- steering against the slide bends the line less, without a jump
-    local bend = math.clamp((TUNE.drift_side * side + TUNE.drift_nose * stick * nose) / v, -TUNE.drift_bend, TUNE.drift_bend)
+    local tight = if stick * slip > 0 then 1 + TUNE.hand_bend * Drift.hand else 1 -- not while steering against the slide
+    local most_bend = TUNE.drift_bend * (1 + 0.4 * Drift.hand)
+    local bend = math.clamp((TUNE.drift_side * side + TUNE.drift_nose * stick * nose) * tight / v, -most_bend, most_bend)
     local lost = TUNE.drift_cost * side * side * dt
-    Drift.v -= lost + ((if gas > 0.3 then 0.5 else 4) + 7 * brake) * dt
+    Drift.v -= lost + ((if gas > 0.3 then 0.5 else 4) + 7 * brake + TUNE.hand_slow * Drift.hand) * dt
     Drift.pool += lost * TUNE.drift_regain
     if gas > 0.3 and math.abs(slip) < 0.44 then
         local more = math.min(Drift.pool, 9 * (1 - math.abs(slip) / 0.44) * dt)
@@ -721,7 +748,7 @@ local function handling(dt: number, car: string)
     local got, stick = try("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", 0, STEER)
     local steer = if got and type(stick) == "number" then stick else 0
     Drift.wheel += (steer - Drift.wheel) * math.min(dt / math.max(TUNE.wheel_s, 0.01), 1)
-    if Drift.step(dt, car, vx, vy, vz, v, h, steer) then
+    if Drift.step(dt, car, vx, vy, vz, v, h, steer, brake == true) then
         return
     end
     k *= 1 - 0.75 * Drift.out -- out of a drift the grip comes back gently
@@ -790,7 +817,7 @@ local function full_tank(car: string)
 end
 
 -- "Always" on the phone: the race's steering, grip and drift in any car you drive outside of races. The engine, damage and fuel stay the game's.
-local Roam = { car = nil :: string?, look_in = 0.0 }
+local Roam = { car = nil :: string?, look_in = 0.0, v = 0.0, rest = 0.0 }
 function Roam.leave()
     local car = Roam.car
     Roam.car, Roam.look_in = nil, 0
@@ -815,6 +842,46 @@ function Roam.yours(): string?
     local _, scene = soft("ANIMSCENE::_IS_CUTSCENE_PLAYING", "->b")
     return if is_car == true and scene ~= true then car else nil
 end
+-- The game's own sign for missions, its races and other events.
+function Roam.mission(): boolean
+    local ok, now = pcall(function()
+        return vise.gameui.mission_flag()
+    end)
+    return ok and now == true
+end
+-- Races are for free roam. Roam.why: what is in the way, nil when nothing is.
+function Roam.look()
+    local _, stars = try("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", me())
+    local _, scene = soft("ANIMSCENE::_IS_CUTSCENE_PLAYING", "->b")
+    Roam.why = if Roam.mission() then "Not during a mission"
+        elseif type(stars) == "number" and stars > 0 then "Lose the cops first"
+        elseif scene == true or N("ENTITY::IS_ENTITY_DEAD", "h->b", me()) == true then "Not right now"
+        else nil
+end
+-- Our handling writes the car's speed every frame and would undo what a collision did to it. So after any contact the game has the car to itself for a moment.
+function Roam.hit(dt: number, car: string): boolean
+    local vx, vy, vz = vel(car)
+    local v = math.sqrt(vx * vx + vy * vy + vz * vz)
+    local _, touch = soft("ENTITY::HAS_ENTITY_COLLIDED_WITH_ANYTHING", "h->b", car)
+    local lost = Roam.v - v
+    Roam.v = v
+    if touch == true or lost > 0.8 + 30 * dt then -- harder than any brakes
+        if Roam.rest <= 0 then
+            Drift.stop("a hit")
+            Drift.pool, Drift.exit, Drift.out = 0, 0, 0
+            soft("VEHICLE::SET_VEHICLE_FRICTION_OVERRIDE", "h,f32->", car, 1.0)
+        end
+        Roam.rest = 0.6
+    elseif Roam.rest > 0 then
+        Roam.rest -= dt
+        if Roam.rest <= 0 then
+            local _, _, _, turning = try("ENTITY::GET_ENTITY_ROTATION_VELOCITY", "h->v3", car)
+            Drift.yaw, Drift.out = if type(turning) == "number" then turning else 0, 1.1 -- the grip comes back gently
+            soft("VEHICLE::SET_VEHICLE_FRICTION_OVERRIDE", "h,f32->", car, TUNE.friction)
+        end
+    end
+    return Roam.rest > 0
+end
 function Roam.step(dt: number)
     if Settings.drift ~= "always" then
         if Roam.car ~= nil then
@@ -830,12 +897,12 @@ function Roam.step(dt: number)
             Roam.leave()
             Roam.look_in = 0.5
             if now ~= nil then
-                Roam.car = now
+                Roam.car, Roam.v, Roam.rest = now, 0, 0
                 soft("VEHICLE::SET_VEHICLE_FRICTION_OVERRIDE", "h,f32->", now, TUNE.friction)
             end
         end
     end
-    if Roam.car ~= nil and dt > 0 then
+    if Roam.car ~= nil and dt > 0 and not Roam.hit(dt, Roam.car) then
         handling(dt, Roam.car)
     end
 end
@@ -844,13 +911,74 @@ end
 local function car_back(car: string)
     try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", car, false)
     try("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", car, false)
-    soft("VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE", "h,f32->", car, 1.0)
+    soft("VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE", "h,f32->", car, 0.0) -- 0 is normal: it comes on top of the engine
     soft("VEHICLE::SET_VEHICLE_FRICTION_OVERRIDE", "h,f32->", car, 1.0)
     soft("VEHICLE::SET_VEHICLE_TYRES_CAN_BURST", "h,b->", car, true)
     soft("VEHICLE::SET_VEHICLE_STRONG", "h,b->", car, false)
     soft("VEHICLE::SET_VEHICLE_HAS_STRONG_AXLES", "h,b->", car, false)
     soft("VEHICLE::_SET_MIN_PETROL_LEVEL_FRACTION", "h,f32->", car, 0.0)
     soft("VEHICLE::_SET_VEHICLE_DEFORMATION_SCALE", "h,f32->", car, 1.0)
+end
+
+local function is_god(e: string): boolean
+    local ok, soft_one = try("ENTITY::GET_ENTITY_CAN_BE_DAMAGED", "h->b", e)
+    return ok and soft_one == false
+end
+-- What the race changes and gives back: not a free repair and a full tank, and a trainer's god mode stays on.
+function Racer.note(car: string)
+    local same = Racer.owed == car -- the same race again: what it was before the first one still counts
+    local e0, b0, f0, g0 = Racer.engine, Racer.body, Racer.fuel, Racer.car_god
+    Racer.owed = nil
+    local _, engine = try("VEHICLE::GET_VEHICLE_ENGINE_HEALTH", "h->f32", car)
+    local _, body = try("VEHICLE::GET_VEHICLE_BODY_HEALTH", "h->f32", car)
+    local holds, has = buffer.create(16), buffer.create(16)
+    local ok = try("VEHICLE::_GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL", "h,buf,buf->", car, holds, has)
+    local most = buffer.readf32(holds, 0)
+    Racer.car_god = is_god(car)
+    Racer.engine = if type(engine) == "number" then math.clamp(engine, 0, 1) else 1
+    Racer.body = if type(body) == "number" then math.clamp(body, 0, 1) else 1
+    Racer.fuel = if ok and most > 0 then math.clamp(buffer.readf32(has, 0) / most, 0, 1) else 1
+    if same then
+        Racer.engine, Racer.body, Racer.fuel, Racer.car_god = e0, b0, f0, g0
+    end
+    Racer.free_riders()
+    local _, seats = try("VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS", "h->i32", car)
+    for seat = 0, (if type(seats) == "number" then seats else 0) - 1 do
+        local there, ped = try("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", car, seat)
+        if there and alive(ped) and ped ~= Racer.ped then
+            table.insert(Racer.riders, { ped = ped, god = is_god(ped) })
+            try("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", ped, true)
+        end
+    end
+end
+function Racer.give_back(car: string)
+    Racer.owed = nil
+    if Racer.engine < 0.99 then -- damage given this way counts five times: 0.98 reads 0.90, 0.80 is a dead engine
+        try("VEHICLE::SET_VEHICLE_ENGINE_HEALTH", "h,f32->", car, 1 - (1 - Racer.engine) / 5)
+        local ok, now = try("VEHICLE::GET_VEHICLE_ENGINE_HEALTH", "h->f32", car)
+        if not ok or math.abs(now - Racer.engine) > 0.1 then
+            try("VEHICLE::SET_VEHICLE_ENGINE_HEALTH", "h,f32->", car, 1.0) -- another kind of car: rather a good engine than a broken one
+        end
+    end
+    soft("VEHICLE::SET_VEHICLE_BODY_HEALTH", "h,f32->", car, Racer.body)
+    soft("VEHICLE::_SET_PETROL_LEVEL_FRACTION", "h,f32->", car, Racer.fuel)
+    try("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", car, Racer.car_god)
+end
+function Racer.free_riders()
+    for _, r in Racer.riders do
+        if alive(r.ped) then
+            -- whoever still sits in a burnt-out car dies there: beside it first
+            local _, inside = try("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", r.ped, false)
+            local ok, car = try("PED::GET_VEHICLE_PED_IS_USING", "h->h", r.ped)
+            if inside == true and ok and alive(car) and N("ENTITY::IS_ENTITY_DEAD", "h->b", car) == true then
+                local x, y, z = N("ENTITY::GET_ENTITY_COORDS", "h,b->v3", car, true)
+                try("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", r.ped, x + 4, y + 4, z + 0.8, false, false, false, 0.0)
+            end
+            soft("FIRE::STOP_ENTITY_FIRE", "h->", r.ped)
+            try("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", r.ped, r.god)
+        end
+    end
+    table.clear(Racer.riders)
 end
 
 local function prepare_car(car: string)
@@ -871,7 +999,7 @@ end
 local function wait_frames(n: number, mine: number): boolean
     for _ = 1, n do
         WAIT(0)
-        if on then
+        if on and run == mine and not Racer.cut() then
             environment(false)
         end
         if run ~= mine then
@@ -1054,6 +1182,26 @@ local function set_mode(r: Rival, mode: string)
     r.mode, r.t = mode, 0
 end
 
+-- Out of sight, under the ground.
+local function hide(e: string)
+    local x, y, z = pos(e)
+    try("ENTITY::SET_ENTITY_VISIBLE", "h,b,b->", e, false, false)
+    try("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", e, false, false, false)
+    try("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", e, x, y, z - 60, false, false, false, 0.0)
+    try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", e, true)
+end
+-- No traffic between these places on the route: a car is about to be put there.
+function Traffic.clear(from: number, to: number)
+    for e, c in Traffic.list do
+        local s = c.s + c.v * (clock - c.t)
+        if s > from and s < to then
+            if alive(e) then
+                hide(e)
+            end
+            Traffic.list[e] = nil
+        end
+    end
+end
 -- Puts a rival on the track in its role: racers ahead, chasers behind, at about your speed.
 local function bring(r: Rival, role: string)
     if role == "chase" and here.s < 90 then
@@ -1075,6 +1223,7 @@ local function bring(r: Rival, role: string)
     local x, y, z, h = track_at(s, lat)
     local go = math.clamp(your_v + (if role == "race" then -3 else 9), TUNE.min_v, TUNE.top_v)
     go = math.min(go, corner_v(s))
+    Traffic.clear(s - 15, s + 35)
     place(r.car, x, y, z, h, go)
     r.s, r.lat, r.want_lat, r.v, r.v_slow = s, lat, lat, go, go
     r.peak, r.nose, r.met_at = 0, false, -100
@@ -1096,14 +1245,6 @@ end
 type Pair = { car: string, ped: string, model: string, since: number, fixed: boolean }
 local crew: { Pair } = {}
 local spare: { { car: string, model: string } } = {} -- hidden cars of earlier runs, without a driver
-
-local function hide(e: string)
-    local x, y, z = pos(e)
-    try("ENTITY::SET_ENTITY_VISIBLE", "h,b,b->", e, false, false)
-    try("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", e, false, false, false)
-    try("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", e, x, y, z - 60, false, false, false, 0.0)
-    try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", e, true)
-end
 
 local function dead(e: string): boolean
     local ok, d = try("ENTITY::IS_ENTITY_DEAD", "h->b", e)
@@ -1181,7 +1322,8 @@ local function find_hidden()
     local x, y, z = pos(me())
     local left = 0
     for e in near(1, x, y, z, 6000.0, DRIVER, 600) do
-        if e ~= me() and N("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", e) == true then
+        -- ours are hidden; one you can see belongs to the game
+        if e ~= me() and N("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", e) == true and N("ENTITY::IS_ENTITY_VISIBLE", "h->b", e) ~= true then
             if not dead(e) and #old_drivers < TUNE.crew then
                 table.insert(old_drivers, e)
             else
@@ -1211,6 +1353,62 @@ local function new_ones(kind: number, x: number, y: number, z: number, model: st
     return list
 end
 
+-- Cars and drivers asked for by number: VISE says which one is ours, so nothing that belongs to the game is taken. Older versions of VISE can't; then the search above does it.
+local Spawns = { exact = nil :: boolean?, list = {} :: { { id: number, kind: number, model: string } } }
+function Spawns.ask(kind: number, model: string, x: number, y: number, z: number, h: number): any
+    local what = if kind == 1 then "VISE::_CREATE_PED" else "VISE::_CREATE_VEHICLE"
+    if Spawns.exact ~= false then
+        local ok, id = try(what .. "_TRACKED", "u64,v3,f32->u32", model, x, y, z, h)
+        Spawns.exact = ok
+        if ok then
+            if id ~= 0 then
+                table.insert(Spawns.list, { id = id, kind = kind, model = model })
+            end
+            return id
+        end
+        log("no exact spawns in this VISE, searching instead")
+    end
+    local _, got = try(what, "u64,v3,f32->i32", model, x, y, z, h)
+    return got
+end
+function Spawns.waiting(kind: number): number
+    local n = 0
+    for _, q in Spawns.list do
+        n += if q.kind == kind then 1 else 0
+    end
+    return n
+end
+-- Those that have arrived since the last time.
+function Spawns.take(): { { e: string, kind: number, model: string } }
+    local got = {}
+    for i = #Spawns.list, 1, -1 do
+        local q = Spawns.list[i]
+        local ok, state, e = try("VISE::_CREATE_RESULT", "u32->i32,h", q.id)
+        if not ok or state ~= 1 then -- 1: still on its way
+            table.remove(Spawns.list, i)
+            try("VISE::_CREATE_RELEASE", "u32->", q.id)
+            if ok and state == 2 and alive(e) then
+                try("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", e, true, true)
+                table.insert(got, { e = e, kind = q.kind, model = q.model })
+            end
+        end
+    end
+    return got
+end
+-- Came too late or wasn't needed any more: cars to the garage, drivers away.
+function Spawns.tidy()
+    if #Spawns.list > 0 then
+        for _, g in Spawns.take() do
+            if g.kind == 1 then
+                remove_ped(g.e)
+            else
+                hide(g.e)
+                table.insert(spare, { car = g.e, model = g.model })
+            end
+        end
+    end
+end
+
 -- Fills the crew up. Needs a standing player and about two seconds, so only with the screen black.
 local function ready_crew(mine: number): boolean
     local need = TUNE.crew - #crew - #rivals - #wrecks
@@ -1227,19 +1425,23 @@ local function ready_crew(mine: number): boolean
         end
     end
     local seen_c, seen_p = {}, {}
-    for _, m in MODELS do
-        new_ones(2, x, y, z, m, seen_c)
+    if Spawns.exact == nil then -- an order for nothing tells whether this VISE can
+        Spawns.exact = try("VISE::_CREATE_RESULT", "u32->i32,h", 0)
     end
-    new_ones(1, x, y, z, DRIVER, seen_p)
+    if not Spawns.exact then
+        for _, m in MODELS do
+            new_ones(2, x, y, z, m, seen_c)
+        end
+        new_ones(1, x, y, z, DRIVER, seen_p)
+    end
     for i = #cars + 1, need do
         local cx, cy, cz, ch = track_at(here.s + 10 + 6 * i, if i % 2 == 0 then 3 else -3)
-        try("VISE::_CREATE_VEHICLE", "u64,v3,f32->i32", MODELS[i % #MODELS + 1], cx, cy, cz + 0.6, ch)
+        Spawns.ask(2, MODELS[i % #MODELS + 1], cx, cy, cz + 0.6, ch)
     end
     local answers = {}
     local function ask(i: number, lat: number)
         local px, py, pz, ph = track_at(here.s + 12 + 3 * i, lat)
-        local _, got = try("VISE::_CREATE_PED", "u64,v3,f32->i32", DRIVER, px, py, pz + 0.8, ph)
-        table.insert(answers, tostring(got))
+        table.insert(answers, tostring(Spawns.ask(1, DRIVER, px, py, pz + 0.8, ph)))
     end
     local peds = {}
     while #peds < need and #old_drivers > 0 do
@@ -1257,21 +1459,31 @@ local function ready_crew(mine: number): boolean
             break
         end
         if round % 9 == 0 then
-            for i = 1, need - #peds do
+            for i = 1, need - #peds - Spawns.waiting(1) do
                 ask(i, if round % 2 == 0 then 2 else -2)
             end
         end
         if not wait_frames(5, mine) then
             return false
         end
-        for _, m in MODELS do
-            for _, e in new_ones(2, x, y, z, m, seen_c) do
-                hide(e)
-                table.insert(cars, { car = e, model = m })
+        for _, g in Spawns.take() do
+            if g.kind == 1 then
+                table.insert(peds, g.e)
+            else
+                hide(g.e)
+                table.insert(cars, { car = g.e, model = g.model })
             end
         end
-        for _, e in new_ones(1, x, y, z, DRIVER, seen_p) do
-            table.insert(peds, e)
+        if not Spawns.exact then
+            for _, m in MODELS do
+                for _, e in new_ones(2, x, y, z, m, seen_c) do
+                    hide(e)
+                    table.insert(cars, { car = e, model = m })
+                end
+            end
+            for _, e in new_ones(1, x, y, z, DRIVER, seen_p) do
+                table.insert(peds, e)
+            end
         end
         if #peds >= need and #cars >= need then
             break
@@ -1977,16 +2189,22 @@ local function title(text: string, below: string, seconds: number)
     show_now("big", text, below, seconds)
 end
 
--- The game's own race display, bottom right: takedowns / next medal, and the race time.
+-- The game's own race display. Bottom right: takedowns / next medal, and the race time. At the top: the progress.
 local Board = (function()
     local M = { ms = 0.0, from = 0.0, done = 0, phone = false }
-    local Draw = require("ui_kit_draw") -- letters in the game's own font
     local mine, sent_at, shown = false, -100.0, false
+    local label: number?, told = nil, ""
+    local news, news_till = "", 0.0
+    -- Something else in the progress box for a moment. False when there is no box.
+    function M.say(text: string, seconds: number): boolean
+        news, news_till = text, clock + seconds
+        return mine and label ~= nil
+    end
     local function set(name: string, sig: string, v: any)
         soft("HUD::_SET_MISSION_HUD_" .. name, sig, v)
     end
     function M.open()
-        M.ms, sent_at, shown = 0, -100, false
+        M.ms, sent_at, shown, told, news_till = 0, -100, false, "", 0
         local ok, got = try("HUD::_ACQUIRE_MISSION_HUD", "->b")
         mine = ok and got == true
     end
@@ -1995,27 +2213,26 @@ local Board = (function()
             return
         end
         M.ms += dt * 1000
-        -- The game's own PROGRESS row can't be filled from a script, so it is written here, above the takedowns.
         M.done = math.clamp(math.floor((here.s - M.from) / math.max(TRACK_M - M.from, 1) * 100), 0, 100)
         local fine, out = pcall(vise.gameui.phone.is_open)
-        M.phone = fine and out == true -- then the game moves its display up
-        if TUNE.progress == 1 and not M.phone then
-            local ok, why = pcall(function()
-                Draw.begin_frame(dt)
-                local right, y = Draw.width() - 51, 862
-                local w = 0.0
-                for i = 0, 8 do -- eight times black around it, then the text
-                    local a = i * math.pi / 4
-                    local dx, dy = if i < 8 then math.cos(a) * 2.6 else 0, if i < 8 then math.sin(a) * 2.6 else 0
-                    local black = { 0, 0, 0, 1 }
-                    w = Draw.text(M.done .. "%", right + dx, y + dy, { size = 34, face = "condensed", align = "right", capline = true, color = if i < 8 then black else { 255, 255, 255, 1 } })
-                    Draw.text("PROGRESS", right - w - 12 + dx, y + dy, { size = 34, face = "condensed", align = "right", capline = true, color = if i < 8 then black else { 205, 205, 205, 1 } })
+        M.phone = fine and out == true
+        local text = if clock < news_till then news else "PROGRESS " .. M.done .. "%"
+        if TUNE.progress == 1 and text ~= told then
+            -- The box takes the key of a text; each text gets its own, the one before is given back.
+            told = text
+            local ok, key, why = pcall(vise.gameui.text_key, text)
+            if ok and type(key) == "number" then
+                set("ITEM_TITLE_LABEL_HASH", "u32->", key)
+                if label == nil then
+                    set("ITEM_VARIANT", "i32->", 1) -- white on dark
+                    set("ITEM_VISIBLE", "b->", true)
+                else
+                    pcall(vise.gameui.text_key_release, label)
                 end
-                Draw.end_frame()
-            end)
-            if not ok then
+                label = key
+            else
                 TUNE.progress = 0
-                log("no progress row: " .. tostring(why))
+                log("no progress box: " .. tostring(if ok then why else key))
             end
         end
         if not shown then
@@ -2034,6 +2251,12 @@ local Board = (function()
     function M.close()
         if mine then
             mine = false
+            if label ~= nil then
+                set("ITEM_VISIBLE", "b->", false)
+                set("ITEM_VARIANT", "i32->", 0)
+                pcall(vise.gameui.text_key_release, label)
+                label = nil
+            end
             set("SHOW_TIMER", "b->", false)
             set("PRIMARY_COUNTDOWN_VISIBLE", "b->", false)
             soft("HUD::_UI_DESTROY_MISSION_HUD", "->")
@@ -2321,8 +2544,20 @@ local Effects = (function()
 end)()
 
 local After = { on = false, n = 0, from = -100.0, used = 0.0, more = 0.0, v = 0.0, near = {} :: { [string]: boolean }, hit = function() end } -- Wrecking Ball, see further down
+-- On your screen and near enough to notice: nothing may vanish there.
+local Sight = { x = buffer.create(4), y = buffer.create(4) }
+function Sight.sees(car: string, far: number): boolean
+    local x, y, z = pos(car)
+    local cx, cy = N("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
+    if (x - cx) ^ 2 + (y - cy) ^ 2 > far * far or Racer.black() then
+        return false
+    end
+    local ok, seen = try("GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD", "v3,buf,buf->b", x, y, z + 0.5, Sight.x, Sight.y)
+    return ok and seen == true
+end
+
 local function wreck(r: Rival, credit: boolean, why: string)
-    local quiet = false
+    local quiet, alone = false, why == "by itself"
     if credit and down_at ~= nil then
         if After.on and After.used > 0.15 and After.near[r.car] ~= true then
             why = "wreckingball"
@@ -2339,6 +2574,13 @@ local function wreck(r: Rival, credit: boolean, why: string)
     end
     table.insert(wrecks, r)
     r.dead_at, r.credit = clock, credit
+    if alone then -- no push and no show: it stays as it is and where it is
+        soft("VEHICLE::SET_VEHICLE_OUT_OF_CONTROL", "h,b,b,h->", r.car, false, false, r.ped)
+        spawn_after = clock + 1.0
+        crashes += 1
+        r.fate, r.boom_at = "lies there", clock + 0.3
+        return
+    end
     Broken.show(r.car, 3, 0)
     -- What the game does when a driver is shot. Not its "blow up on the next touch": that stays on the car when it is used again.
     soft("VEHICLE::SET_VEHICLE_OUT_OF_CONTROL", "h,b,b,h->", r.car, false, false, me())
@@ -2441,7 +2683,7 @@ local function drive_wrecks()
             local far = math.sqrt((bx - x) ^ 2 + (by - y) ^ 2)
             local h = heading(you :: string)
             local behind = (bx - x) * -math.sin(h) + (by - y) * math.cos(h) < 0
-            if cam_on ~= r and ((age > 3 and behind and far > 45) or age > 14) then
+            if cam_on ~= r and ((age > 3 and behind and far > 45) or age > 14) and (#crew == 0 or not Sight.sees(r.car, 300)) then -- in sight it stays, unless no car is left for a new rival
                 table.remove(wrecks, i)
                 let_go(r)
             end
@@ -2455,6 +2697,13 @@ local function avoid(r: Rival, want: number, at: At): number
         local ds = w.s - at.s
         if ds > 0 and ds < 25 + r.v * 0.9 and math.abs(w.lat - want) < 3.2 then
             want = if w.lat > 0 then w.lat - 3.6 else w.lat + 3.6
+        end
+    end
+    for _, c in Traffic.list do
+        local ds = c.s + c.v * (clock - c.t) - at.s
+        if ds > -6 and ds < 14 + math.max(r.v - c.v, 0) * 1.7 and math.abs(c.lat - want) < 3 then
+            local right = c.lat + 3.4 < at.half - 1 and (at.lat >= c.lat or c.lat - 3.4 < 1 - at.half)
+            want = if right then c.lat + 3.4 else c.lat - 3.4
         end
     end
     for _, o in rivals do
@@ -2546,8 +2795,7 @@ local function drive_rival(r: Rival, dt: number, x: number, y: number, z: number
         if clock - r.hurt_at < TUNE.credit_s then
             wreck(r, true, "burnt out")
         else
-            table.remove(rivals, table.find(rivals, r) :: number)
-            let_go(r)
+            wreck(r, false, "by itself")
         end
         return attackers
     end
@@ -2600,7 +2848,7 @@ local function drive_rival(r: Rival, dt: number, x: number, y: number, z: number
                 r.flee_until = clock + 2.0
                 r.gap = math.max(gap, 0) + TUNE.flee
             else
-                hurt_you(r.rel * TUNE.dmg_you, true)
+                hurt_you(r.rel * TUNE.dmg_you * (1 + 0.6 * Slow.risk), true)
             end
             r.loose_until = clock + (if mine then 0.7 else 0.25)
             taken_hits += 1
@@ -2695,13 +2943,31 @@ local function drive_rival(r: Rival, dt: number, x: number, y: number, z: number
     r.stuck = if bv < 6 and v > 15 then r.stuck + dt else 0
     r.off = if math.abs(at.lat) > at.half + 2.5 or math.abs(bz - at.z) > 5 then r.off + dt else 0
     r.behind = if r.role == "race" and gap < -8 then r.behind + dt else 0
-    if crashed or r.stuck > 1.2 or r.off > (if clock - math.max(r.hurt_at, r.met_at) < TUNE.send_s then 2.5 else 0.5) or ((gap > 260 or gap < -130) and math.abs(here.lat) < here.half + 4) then
-        if clock - r.placed_at > 1 then
+    local astray = r.off > (if clock - math.max(r.hurt_at, r.met_at) < TUNE.send_s then 2.5 else 0.5)
+    local trouble = crashed or r.stuck > 1.2 or astray
+    if trouble or ((gap > 260 or gap < -130) and math.abs(here.lat) < here.half + 4) then
+        if clock - r.placed_at <= 1 then
+            return attackers
+        end
+        if not Sight.sees(car, 260) then
+            r.lost = nil
             back += 1
             r.role = ""
             bring(r, next_role())
+            return attackers
         end
-        return attackers
+        -- In front of your eyes nothing vanishes: what crashed stays there as a wreck, the rest gets a few seconds to sort itself out.
+        if trouble then
+            r.lost = (r.lost or 0) + dt
+            if crashed or r.lost > 4 then
+                wreck(r, false, "by itself")
+                return attackers
+            elseif astray then
+                return attackers
+            end
+        end
+    else
+        r.lost = nil
     end
 
     if r.role == "chase" and gap > 14 then
@@ -2713,7 +2979,7 @@ local function drive_rival(r: Rival, dt: number, x: number, y: number, z: number
     local wander, pace = r.wander * TUNE.vary, r.pace * TUNE.vary
     if r.role == "race" then
         -- Ahead of you. Runs at a set distance that shrinks while you are chasing, so you always catch it.
-        if r.behind > 0.8 then
+        if r.behind > 0.8 and (count_role("chase") < TUNE.pack - TUNE.racers + 1 or not Sight.sees(car, 200)) then
             if count_role("chase") < TUNE.pack - TUNE.racers + 1 then
                 r.role = "chase"
                 set_mode(r, "rest")
@@ -2724,9 +2990,13 @@ local function drive_rival(r: Rival, dt: number, x: number, y: number, z: number
             return attackers
         end
         if v > 20 and clock > r.flee_until then
-            r.gap = math.max(r.gap - TUNE.catch_v * dt, -2)
+            r.gap = math.max(r.gap - (TUNE.catch_v + TUNE.slower * v) * dt, -2)
         end
-        want_v = v + pace + math.clamp((math.max(r.gap, if r.slot == 1 then TUNE.ahead_1 elseif r.slot == 2 then TUNE.ahead_2 else TUNE.ahead_3 + (r.slot - 3) * 30) + (if gap > 12 then wander else 0) - gap) * (if clock < r.flee_until then 1.2 else 0.5), -TUNE.ease_v, if clock < r.flee_until then 16 else 10)
+        local third = TUNE.ahead_3 + (TUNE.ahead_fast - TUNE.ahead_3) * math.clamp((v - 40) / 15, 0, 1)
+        want_v = v + pace + math.clamp((math.max(r.gap, if r.slot == 1 then TUNE.ahead_1 elseif r.slot == 2 then TUNE.ahead_2 else third + (r.slot - 3) * 30) + (if gap > 12 then wander else 0) - gap) * (if clock < r.flee_until then 1.2 else 0.5), -TUNE.ease_v, if clock < r.flee_until then 16 else 10)
+        if v > 40 and gap > 16 and clock > r.flee_until then
+            want_v = math.min(want_v, v * (1 - TUNE.slower))
+        end
         if r.slot <= 2 and gap < 16 then
             -- Down beside you, one on each side, within reach for a slam. Now and then it leans on you first.
             local side = r.beside
@@ -2760,14 +3030,15 @@ local function drive_rival(r: Rival, dt: number, x: number, y: number, z: number
             r.side = if across >= 0 then 1 else -1
             want_v = v + pace + math.clamp((place_back + wander * 0.6 - gap) * 0.6, -8, 18)
             want_lat = here.lat + r.side * 2.6
-            if r.mode == "rest" and r.t > TUNE.rest_s then
+            if r.mode == "rest" and r.t > TUNE.rest_s * (1 - 0.7 * Slow.risk) then
                 set_mode(r, "follow")
-            elseif r.mode == "follow" and r.slot == 1 and r.t > 1 + r.id % 2 and gap > -45 and v > 14 and attackers < TUNE.attackers then
+            elseif r.mode == "follow" and (r.slot == 1 or Slow.risk > 0.4) and r.t > (1 + r.id % 2) * (1 - 0.7 * Slow.risk) and gap > -45 and (v > 14 or Slow.risk > 0)
+                and attackers < TUNE.attackers + math.floor(Slow.risk * 2 + 0.5) then
                 set_mode(r, if math.random() < 0.45 then "ram" else "pit")
                 attackers += 1
             end
         elseif r.mode == "ram" then
-            want_v = v + TUNE.ram_v
+            want_v = v + TUNE.ram_v + 6 * Slow.risk
             want_lat = here.lat
         else -- pit: next to your back wheel, then into you
             if math.abs(here.lat + r.side * 2.9) > here.half - 1.2 then
@@ -2800,7 +3071,7 @@ local function drive_rival(r: Rival, dt: number, x: number, y: number, z: number
     end
     local sent = r.off > 0 and clock - math.max(r.hurt_at, r.met_at) < TUNE.send_s -- pushed off the road: it goes where you sent it
     if wheels == true and clock > r.loose_until and not r.touching and not sent then
-        drive_line(r, at, math.clamp(want_v, TUNE.min_v, TUNE.top_v), want_lat, dt)
+        drive_line(r, at, math.clamp(want_v, if r.role == "chase" then math.clamp(v, 3, TUNE.min_v) else TUNE.min_v, TUNE.top_v), want_lat, dt) -- chasers stay behind you, however slow you are
     end
     if bv > want_v then
         r.v_slow = math.min(r.v_slow, bv + 3) -- slowing down on purpose is no crash
@@ -2808,9 +3079,41 @@ local function drive_rival(r: Rival, dt: number, x: number, y: number, z: number
     return attackers
 end
 
+function Slow.step(dt: number, v: number)
+    if down_at ~= nil or TUNE.slow_v <= 0 then
+        Slow.t = 0
+    elseif clock > safe_until then
+        local slow = v < math.min(TUNE.slow_v, corner_v(here.s) * 0.7)
+        Slow.t = if slow then math.min(Slow.t + dt, TUNE.slow_s + TUNE.slow_full) else math.max(Slow.t - 3 * dt, 0)
+    end
+    Slow.risk = math.clamp((Slow.t - TUNE.slow_s) / TUNE.slow_full, 0, 1)
+end
+
 local FIRE_ENGINE = "0x9F174535F0776A5B"
 local sweep_t = 0.0
--- The track is closed: anything that isn't part of the race and stands or drives on it goes away.
+-- What isn't part of the race: a few cars may drive on the track. Whatever only stands there far away, or would be run over by a rival out of your sight, goes away.
+function Traffic.see(e: string, at: At, mission: boolean, old: { [string]: Other }): boolean
+    local gap = at.s - here.s
+    local vx, vy = vel(e)
+    local was = old[e]
+    local c = { s = at.s, lat = at.lat, v = vx * at.dx + vy * at.dy, t = clock, still = 0.0 }
+    c.still = if math.abs(c.v) < 2 then (if was ~= nil then was.still else 0) + 0.6 else 0
+    if mission or (gap < 110 and gap > -20) then
+        Traffic.list[e] = c
+        return true
+    end
+    for _, r in rivals do
+        local ds = c.s - r.s
+        if ds > -6 and ds < 10 + math.max(r.v - c.v, 0) * 0.8 and math.abs(c.lat - r.lat) < 2.6 then
+            return false
+        end
+    end
+    if c.still > 4 then
+        return false
+    end
+    Traffic.list[e] = c
+    return true
+end
 local function sweep(dt: number, x: number, y: number, z: number)
     sweep_t += dt
     if sweep_t < 0.6 then
@@ -2823,6 +3126,8 @@ local function sweep(dt: number, x: number, y: number, z: number)
             ours[r.car] = true
         end
     end
+    local old = Traffic.list
+    Traffic.list = {}
     local set = N("ITEMSETS::CREATE_ITEMSET", "b->i32", true)
     N("ENTITY::_GET_ENTITIES_NEAR_POINT", "v3,f32,i32,i32->i32", x, y, z, 260.0, set, 2)
     for i = 0, N("ITEMSETS::GET_ITEMSET_SIZE", "i32->i32", set) - 1 do
@@ -2833,7 +3138,11 @@ local function sweep(dt: number, x: number, y: number, z: number)
             if math.abs(at.lat) < at.half + 1 and math.abs(ez - at.z) < 5 and at.s > here.s - 40 and at.s < TRACK_M - 1 then
                 local model = string.upper(tostring(N("ENTITY::GET_ENTITY_MODEL", "h->u64", e)))
                 local mission = N("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", e) == true
-                if not mission or model == string.upper(FIRE_ENGINE) then
+                local engine = model == string.upper(FIRE_ENGINE)
+                if Traffic.open and TUNE.traffic > 0 and not engine and Traffic.see(e, at, mission, old) then
+                    continue
+                end
+                if not mission or engine then
                     hide(e)
                     cleared += 1
                 end
@@ -2853,6 +3162,9 @@ local function fade_in()
 end
 
 local function fade_out()
+    if fading then
+        return
+    end
     fading = true
     try("CAMERA::_INITIATE_SCREEN_FADE_OUT", "i32,i32,i32,i32,i32,b,i32,i32->", FADE_ID, 350, 0, 0, 0, false, 0, 0)
 end
@@ -2904,6 +3216,7 @@ function Respawn.step()
         try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", car, true)
         here = locate(x, y, Respawn.s)
         good_s = Respawn.s
+        Traffic.clear(Respawn.s - 20, Respawn.s + 90)
         return
     end
     if t < 0.45 + Respawn.hold then
@@ -3175,7 +3488,7 @@ local function recover(dt: number, x: number, y: number, z: number, v: number)
         your_drop_at = clock
         your_hp -= drop
     end
-    your_hp = math.min(your_hp + TUNE.heal * dt, TUNE.your_hp)
+    your_hp = math.min(your_hp + TUNE.heal * (1 - Slow.risk) * dt, TUNE.your_hp)
     -- A crash takes the speed away at once; braking doesn't.
     fast_v = math.max(v, fast_v - 16 * dt)
     local lost = fast_v - v
@@ -3225,7 +3538,7 @@ end
 
 -- The start: the car rolls by itself, two low shots of its front, one along its side, then it is yours.
 local Intro = (function()
-    local M = { left = 0.0, ending = 0.0, seen = 0 }
+    local M = { left = 0.0, ending = 0.0, seen = 0, t = 0.0, halt = 0.0, menu = nil :: number?, tries = 0, picked = false, still = false }
     local function shots(part: number)
         if cam == nil then
             return
@@ -3285,29 +3598,59 @@ local Intro = (function()
             table.remove(wrecks, i)
         end
         M.ending, down_at = TUNE.outro, nil
-        safe_until = clock + TUNE.outro + 1
+        M.t, M.menu, M.tries, M.picked, M.still = 0, nil, 0, false, false
+        safe_until = clock + 3600 -- until you choose
         local car = you :: string
         local x, y, z, h = track_at(math.min(here.s, TRACK_M - 110), 0)
         repair(car)
         place(car, x, y, z, h, 12)
         here = locate(x, y, math.min(here.s, TRACK_M - 110))
+        M.halt = here.s + 90
         cut()
         local secs = math.floor(Board.ms / 1000)
         local best = not lost and Results.save(Goals.level(), takedowns, secs)
         title(if lost then "Out of lives" else Goals.medal(), string.format("%s%d takedown%s - wrecked %d time%s - %d:%02d", if best then "New best - " else "", takedowns, if takedowns == 1 then "" else "s",
-            your_wrecks, if your_wrecks == 1 then "" else "s", secs // 60, secs % 60), TUNE.outro - 1)
+            your_wrecks, if your_wrecks == 1 then "" else "s", secs // 60, secs % 60), 60)
         log("finish: " .. (if lost then "out of lives, " else "") .. Goals.result())
         return true
     end
-    -- False when it is over.
-    function M.end_step(dt: number): boolean
-        M.ending -= dt
-        if M.ending <= 0 then
-            M.ending = 0
-            return false
+    -- The car rolls to a stop and the shots go round until you choose, lower right: 1 = on with the game, 2 = the same race again.
+    function M.end_step(dt: number): number?
+        M.t += dt
+        if M.picked then
+            return nil
         end
-        shots(1 - M.ending / TUNE.outro)
-        hold_line(you :: string, here, 12, here.lat, dt)
+        if M.menu == nil and M.t > 1.2 and M.tries < 3 then -- not at once: you still have your thumbs on the buttons
+            M.tries += 1
+            local ok, id, why = pcall(vise.gameui.group, "", { "Continue", "Restart" })
+            M.menu = if ok and type(id) == "number" then id else nil
+            if M.menu == nil then
+                log("no menu after the race: " .. tostring(if ok then why else id))
+            end
+        elseif M.menu ~= nil then
+            local ok, pick, why = pcall(vise.gameui.group_poll, M.menu)
+            if ok and type(pick) == "number" and pick >= 1 then
+                M.menu, M.picked = nil, true
+                return pick
+            elseif ok and pick == false and why == "not_found" then
+                M.menu = nil
+            end
+        elseif M.t > TUNE.outro then
+            M.picked = true
+            return 1
+        end
+        shots(M.t % 8 / 8)
+        local car = you :: string
+        for _, n in { "INPUT_VEH_ACCELERATE", "INPUT_VEH_BRAKE", "INPUT_VEH_HANDBRAKE", "INPUT_VEH_EXIT" } do
+            try("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, vise.joaat(n), true)
+        end
+        local go = math.clamp((M.halt - here.s) / 3, 0, 12)
+        if go > 0.7 and M.t < 25 then
+            hold_line(car, here, go, here.lat, dt)
+        elseif not M.still then
+            M.still = true
+            try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", car, true)
+        end
         for i = #rivals, 1, -1 do
             local r = rivals[i]
             local bx, by = pos(r.car)
@@ -3320,7 +3663,21 @@ local Intro = (function()
                 hold_line(r.car, at, 32, if math.abs(at.lat - here.lat) < 3 and at.s < here.s + 12 then here.lat + 4 * r.beside else at.lat, dt)
             end
         end
-        return true
+        return nil
+    end
+    function M.close()
+        if M.menu ~= nil then
+            pcall(vise.gameui.group_close, M.menu)
+            M.menu = nil
+        end
+        if M.ending > 0 and shown ~= nil then -- the result
+            pcall(vise.gameui.cancel, shown)
+            shown = nil
+        end
+        if M.still and alive(you) then
+            try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", you, false)
+        end
+        M.left, M.ending, M.still = 0, 0, false
     end
     return M
 end)()
@@ -3333,17 +3690,22 @@ local function jump(s: number, v: number, mine: number): boolean
     end
     local car = you :: string
     local x, y, z, h = track_at(s, 0)
+    local ox, oy = pos(car)
+    local far = (x - ox) ^ 2 + (y - oy) ^ 2 > 300 * 300 -- the same race again: the world there has to load first
     place(car, x, y, z, h, 0)
     try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", car, true)
     here = locate(x, y, s)
     good_s = s
-    for i = 1, 60 do
+    for i = 1, if far then 900 else 60 do
         if not wait_frames(1, mine) then
             try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", car, false)
             return false
         end
         if i % 25 == 0 then -- the ground turns up a moment after you do
             place(car, x, y, z, h, 0)
+            if far and i >= 175 and probe(x, y, z + 3, x, y, z - 6) ~= nil then
+                break
+            end
         end
     end
     if not ready_crew(mine) then
@@ -3382,10 +3744,10 @@ local function pack_up()
                 remove_ped(r.ped)
                 drivers += 1
             end
-            if alive(r.car) then
+            if alive(r.car) then -- not handed back: the game shows it again then, and it would stay under the ground
                 local b = buffer.create(16)
                 buffer.writestring(b, 0, r.car)
-                soft("ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED", "buf->", b)
+                soft("ENTITY::DELETE_ENTITY", "buf->", b)
                 cars += 1
             end
         end
@@ -3408,10 +3770,12 @@ local function stop(why: string)
     on, busy = false, false
     Banner.stop()
     Effects.stop()
-    Intro.left, Intro.ending = 0, 0
+    Intro.close()
     Respawn.at, Respawn.quiet = nil, 0
     Board.close()
-    fade_in()
+    if why ~= "again" then
+        fade_in()
+    end
     takedown_view_end()
     for _, list in { rivals, wrecks } do
         for _, r in list do
@@ -3431,15 +3795,90 @@ local function stop(why: string)
         car_back(you :: string)
         if why ~= "wasted" then
             repair(you :: string)
+            Racer.owed, Racer.owed_at = you, clock + 0.5 -- the repair works a moment later and would undo it
         end
     end
-    pcall(function()
-        N("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", me(), false)
-    end)
+    if why == "wasted" then
+        Racer.safe_till = clock + 30 -- the wreck still burns
+    else
+        Racer.free_riders()
+    end
+    try("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", if alive(Racer.ped) then Racer.ped else me(), Racer.god)
     you = nil
     environment_back()
+    Racer.ped = nil
     pack_up()
     log(string.format("stopped (%s): %d takedowns, %d hits, %d put back, %d cars cleared, you crashed %d times", why, takedowns, taken_hits, back, cleared, your_wrecks))
+end
+
+-- Out of the hand, not only off the screen: the game calls it closed about two seconds earlier.
+function Racer.phone_out(): boolean
+    local _, out = soft("PED::IS_PED_RUNNING_MOBILE_PHONE_TASK", "h,b->b", me(), false)
+    return out == true
+end
+
+function Racer.black(): boolean
+    return N("CAMERA::IS_SCREEN_FADED_IN", "->b") ~= true
+end
+
+function Racer.cut(): boolean
+    if not on or Racer.ped == nil or Lives.stage > 0 then
+        return false
+    end
+    local _, scene = soft("ANIMSCENE::_IS_CUTSCENE_PLAYING", "->b")
+    local why = if me() ~= Racer.ped then "you switched character"
+        elseif Roam.mission() then "a mission began"
+        elseif scene == true then "a cutscene began"
+        else nil
+    if why ~= nil then
+        stop(why)
+    end
+    return why ~= nil
+end
+
+-- An error must not leave you in half a race: VISE switches a script's tick off after the first one. So it is caught here, the race ends, and what
+-- matters most is given back once more by itself, in case stop() was where it went wrong. After that the mod goes on.
+local Guard = { said = {} :: { [string]: boolean }, rest = 0.0 }
+function Guard.run(what: string, f: (number) -> (), dt: number)
+    local ok, err = pcall(f, dt)
+    if ok then
+        return
+    end
+    local text = what .. ": " .. tostring(err)
+    if not Guard.said[text] then
+        Guard.said[text] = true
+        log("ERROR in " .. text)
+    end
+    if what ~= "race" then
+        return
+    end
+    Guard.rest = 2
+    if not on and not env_on then
+        busy = false
+        return
+    end
+    local car, ped = you, Racer.ped
+    local fine, more = pcall(stop, "error")
+    if not fine then
+        log("ERROR while stopping: " .. tostring(more))
+        on, busy, you = false, false, nil
+        run += 1
+        pcall(Intro.close)
+        pcall(fade_in)
+        pcall(camera_off)
+        pcall(time_scale, 1.0)
+        if alive(car) then
+            pcall(car_back, car :: string)
+        end
+        if alive(ped) then
+            try("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", ped, Racer.god)
+        end
+        pcall(Racer.free_riders)
+        pcall(environment_back)
+        pcall(pack_up)
+        Racer.ped = nil
+    end
+    say("Something went wrong, the race is over")
 end
 
 local function load_models(mine: number, models: { string }): boolean
@@ -3462,20 +3901,142 @@ local function load_models(mine: number, models: { string }): boolean
     return false
 end
 
--- The route as checkpoints like in the game's own races, one at a time, instead of the pin on the map: a pink route, icon and dot. The pin is taken away at the start and
--- comes back when the race ends before the finish.
-local Course = { at = {} :: { number }, n = 0, id = nil :: number?, spot = nil :: any, told = 0, pin = false, line = false, owed = nil :: number? }
+local Races: any = { near = nil :: number?, spot = nil :: any, held = 0.0, told = nil :: number?, armed = false, look_in = 0.0, check_in = 2.0, icons = {} :: { [number]: number }, shown = false, pinned = nil :: number?, made = {} :: { [boolean]: number }, row = nil :: number?, close = false }
+-- The route like in the game's own races instead of the pin on the map: a pink line along the whole race, a dot for every checkpoint, the next one marked in the world too.
+-- The pin is taken away at the start and comes back when the race ends before the finish.
+local Course = { at = {} :: { number }, n = 0, id = nil :: number?, column = nil :: number?, spot = nil :: any, told = 0, pin = false, line = false, owed = nil :: number?,
+    arrows = nil :: any, whole = false, later = {} :: { [number]: number }, styles = {} :: { [string]: number }, -- whole: the line shows the whole race; later: icons of the checkpoints after the next
+    own = nil :: any, px = 0.0, py = 0.0 } -- own: the race from the map you are in; px, py: your pin
 function Course.unmark()
+    if Course.column ~= nil then
+        Shapes.drop(Course.column)
+        Course.column = nil
+    end
     if Course.id ~= nil then
         pcall(GameUI.remove_blip, Course.id)
         Course.id = nil
     end
 end
--- The pink route line of the game's missions and races, to the next checkpoint.
+function Course.unmark_later()
+    for _, id in Course.later do
+        pcall(GameUI.remove_blip, id)
+    end
+    table.clear(Course.later)
+end
+-- A pink dot for a checkpoint ("gate", bigger when it is the "next"), the race icon for the finish ("finish", "last" when it is the next). The next one is always on the
+-- radar, the later ones on the map and, once near, on the radar.
+function Course.style(kind: string): number?
+    if Course.styles[kind] == nil then
+        local dot = kind == "gate" or kind == "next"
+        local ahead = kind == "next" or kind == "last"
+        local sprite = vise.joaat("BLIP_ACTIVITY_RACING_STREET")
+        if dot then
+            local ok, id, why = pcall(GameUI.map.sprite, "road_rage_gate", { rgba = string.char(255, 102, 168, 255), width = 1, height = 1, shape = "circle", rim = 14, rim_color = 0x080808 })
+            if not ok or id == nil then
+                log("checkpoint icon: " .. tostring(if ok then why else id))
+                return nil
+            end
+            sprite = id
+        end
+        local ok, id, why = pcall(GameUI.map.style, "road_rage_" .. kind, { parent = if ahead then 0x23D3CF94 else vise.joaat("BLIP_STYLE_SAFEHOUSE"), sprite = sprite,
+            size = if kind == "gate" then 0.55 elseif kind == "next" then 0.8 else nil, sprite_color = if dot then nil else 0x080808, frame_color = 0xFF66A8 })
+        if not ok or id == nil then
+            log("checkpoint icon: " .. tostring(if ok then why else id))
+            return nil
+        end
+        Course.styles[kind] = id
+    end
+    return Course.styles[kind]
+end
+function Course.mark_later()
+    for i = Course.n + 1, #Course.at do
+        local style = Course.style(if i == #Course.at then "finish" else "gate")
+        if style == nil then
+            return
+        end
+        local x, y, z = track_at(Course.at[i], 0)
+        Course.later[i] = GameUI.blip({ coords = { x = x, y = y, z = z + 1 }, style = style })
+    end
+end
+-- The whole race as one line. PATH::_START_SCRIPTED_GPS_ROUTE takes a target of several kinds; VISE offers the point and the blip, this is the list of points. The game
+-- copies the list, draws it as it is, and by itself takes away what is behind you. Layout read from the code of 1.0.2.1.
+-- A buffer stays where it is in memory, 8 bytes after the address that tostring gives; that is checked before anything is handed over.
+function Course.draw(from: number, to: number): boolean
+    local points = { { track_at(from, 0) } }
+    local s = from
+    while s < to do
+        local ax, ay, az = track_at(s, 0)
+        local far = math.min(s + 10, to)
+        for reach = s + 20, math.min(s + 200, to), 10 do -- as far as a straight piece stays within a metre of the road
+            local bx, by, bz = track_at(reach, 0)
+            local l = math.max(math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2), 0.1)
+            local off = false
+            for q = s + 10, reach - 10, 10 do
+                local x, y, z = track_at(q, 0)
+                if math.abs((x - ax) * (by - ay) - (y - ay) * (bx - ax)) / l > 1 or math.abs(az + (bz - az) * (q - s) / (reach - s) - z) > 2 then
+                    off = true
+                    break
+                end
+            end
+            if off then
+                break
+            end
+            far = reach
+        end
+        s = far
+        table.insert(points, { track_at(s, 0) })
+    end
+    local n = #points
+    if n < 2 or n > 1000 then
+        return false
+    end
+    local function where(b: buffer): number
+        return (tonumber(string.match(tostring(b), "0x(%x+)") or "0", 16) or 0) + 8
+    end
+    local function point_to(b: buffer, o: number, to_what: number)
+        buffer.writeu32(b, o, to_what % 4294967296)
+        buffer.writeu32(b, o + 4, to_what // 4294967296)
+    end
+    local kind, list, goal_, params, cell = buffer.create(24), buffer.create(16 * n + 64), buffer.create(32), buffer.create(64), buffer.create(8)
+    buffer.writeu32(kind, 16, 0x0A0410EC) -- the kind "list of points", 0x53F3CB590A0410EC
+    buffer.writeu32(kind, 20, 0x53F3CB59)
+    local o = (8 - where(list) % 16) % 16 -- the points must lie on 16 bytes
+    buffer.writeu32(list, o + 8, n)
+    buffer.writeu32(list, o + 16, 16)
+    for i, p in points do
+        for k = 1, 3 do
+            buffer.writef32(list, o + 24 + 16 * i + 4 * (k - 1), p[k])
+        end
+    end
+    point_to(goal_, 0, where(kind))
+    point_to(goal_, 24, where(list) + o)
+    point_to(cell, 0, where(params))
+    for b, first in { [list] = { o + 8, n }, [kind] = { 16, 0x0A0410EC }, [goal_] = { 0, where(kind) % 4294967296 }, [cell] = { 0, where(params) % 4294967296 } } do
+        local ok, seen = pcall(vise.memory.read, where(b) + first[1], 4)
+        if not ok or buffer.readu32(seen, 0) ~= first[2] then
+            log("no line for the whole race: a buffer is not where it should be")
+            return false
+        end
+    end
+    if not try("PATH::_INIT_SCRIPTED_GPS_ROUTE_PARAMS", "buf->", cell) or buffer.readu32(params, 28) ~= 0x333FC632 then -- the default colour, so the layout is the one we know
+        log("no line for the whole race: unknown layout")
+        return false
+    end
+    buffer.writeu32(params, 8, 2) -- slot
+    buffer.writeu32(params, 28, 0x0490DEB3) -- pink
+    point_to(params, 40, 0)
+    point_to(params, 48, where(goal_))
+    local ok, why = try("PATH::_START_SCRIPTED_GPS_ROUTE", "buf->", cell)
+    if not ok then
+        log("no line for the whole race: " .. tostring(why))
+    end
+    return ok
+end
+-- The next checkpoint. Without the line for the whole race, a line to this one.
 function Course.lead()
     local x, y, z = track_at(Course.at[Course.n], 0)
     Course.spot = { x = x, y = y, z = z }
-    if TUNE.route_line <= 0 then
+    if TUNE.route_line <= 0 or Course.whole then
         return
     end
     local ok, sent = try("VISE::_START_GPS_ROUTE", "i32,u32,u32,v3,h->i32", 2, 0x0490DEB3, 0, x, y, z, string.rep("\0", 16))
@@ -3484,8 +4045,119 @@ function Course.lead()
         log("no route line: " .. tostring(sent))
     end
 end
+-- Rows of arrows on the outside of the bends, like in the game's own street races.
+Course.arrows = (function()
+    local M = {}
+    type Row = { mid: number, turn: number, out: { number }? }
+    local rows: { Row } = {}
+    local function take(r: Row)
+        for _, id in r.out or {} do
+            Shapes.drop(id)
+        end
+        r.out = nil
+    end
+    -- Every bend of at least TUNE.arrow_turn: where its middle is and how far it turns (left is more than 0).
+    function M.begin(from: number, to: number)
+        rows = {}
+        local function turn(i: number): number
+            local a, b, c = TRACK[i - 1], TRACK[i], TRACK[i + 1]
+            return turn_between(math.atan2(c.y - b.y, c.x - b.x), math.atan2(b.y - a.y, b.x - a.x))
+        end
+        local i, last = math.max(math.floor(from / 10) + 2, 2), math.min(math.floor(to / 10), #TRACK - 1)
+        while i <= last do
+            local t = turn(i)
+            if math.abs(t) < 0.05 then
+                i += 1
+                continue
+            end
+            local side = math.sign(t)
+            local j, stop_at, sum, mid = i, i, 0.0, 0.0
+            while j <= last and j - stop_at <= 2 do
+                t = turn(j)
+                if t * side >= 0.05 then
+                    stop_at = j
+                elseif t * side < -0.03 then
+                    break
+                end
+                sum += t
+                mid += t * (j - 1) * 10
+                j += 1
+            end
+            if math.abs(sum) >= math.rad(TUNE.arrow_turn) then
+                table.insert(rows, { mid = mid / sum, turn = sum, out = nil })
+            end
+            i = stop_at + 1
+        end
+    end
+    -- Eight arrows, evenly along the outer edge of the bend.
+    local function stand(r: Row): { number }
+        local side = math.sign(r.turn) -- a left bend has its outside on the right
+        local wide = 0.0
+        for d = -20, 20, 10 do
+            local _, _, _, _, half = track_at(r.mid + d, 0)
+            wide += half / 5
+        end
+        local lat = side * (math.max(wide, 4) + 1.5)
+        local edge = {}
+        local along, middle = 0.0, 0.0
+        for d = -40, 40, 2 do
+            local ax, ay = track_at(r.mid + d - 8, 0)
+            local bx, by = track_at(r.mid + d + 8, 0)
+            local l = math.max(math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2), 0.1)
+            local dx, dy = (bx - ax) / l, (by - ay) / l
+            local x, y, z = track_at(r.mid + d, 0)
+            x, y = x + dy * lat, y - dx * lat
+            local e = edge[#edge]
+            if e ~= nil then
+                along += math.sqrt((x - e.x) ^ 2 + (y - e.y) ^ 2)
+            end
+            if d == 0 then
+                middle = along
+            end
+            table.insert(edge, { x = x, y = y, z = z, dx = dx, dy = dy, at = along })
+        end
+        local list = {}
+        local k = 1
+        for n = 0, 7 do
+            local want = middle + (n - 3.5) * TUNE.arrow_gap
+            while k < #edge and edge[k].at < want do
+                k += 1
+            end
+            local e, o = edge[k], edge[math.max(k - 1, 1)]
+            local t = if e.at > o.at then math.clamp((want - o.at) / (e.at - o.at), 0, 1) else 0
+            local x, y, z = o.x + (e.x - o.x) * t, o.y + (e.y - o.y) * t, o.z + (e.z - o.z) * t
+            local gx, _, gz = probe(x, y, z + 3, x, y, z - 4)
+            local id = Shapes.make(Shapes.ARROW, x, y, (if gx ~= nil then gz else z) + TUNE.arrow_up, math.pi / 2, math.atan2(e.dy, e.dx), TUNE.arrow_size, TUNE.arrow_size)
+            if id ~= nil then
+                table.insert(list, id)
+            end
+        end
+        return list
+    end
+    function M.step()
+        if #rows == 0 or TUNE.arrow_size <= 0 then
+            return
+        end
+        for _, r in rows do
+            if r.out == nil and here.s > r.mid - TUNE.arrow_far and here.s < r.mid + 45 and measured * 10 > math.min(r.mid + 30, TRACK_M - 30) then
+                r.out = stand(r)
+            elseif r.out ~= nil and (here.s > r.mid + 45 or here.s < r.mid - TUNE.arrow_far - 60) then
+                take(r)
+            end
+        end
+    end
+    function M.clear()
+        for _, r in rows do
+            take(r)
+        end
+        rows = {}
+    end
+    return M
+end)()
 function Course.begin(from: number)
-    Course.at, Course.n, Course.told = {}, 1, 0
+    Course.unmark_later()
+    Course.arrows.clear()
+    Course.at, Course.n, Course.told, Course.whole = {}, 1, 0, false
     if TUNE.checkpoints <= 0 then
         return
     end
@@ -3514,9 +4186,17 @@ function Course.begin(from: number)
     table.insert(Course.at, finish)
     if marker() then
         Course.pin = true
+        local _, px, py = try("MAP::_GET_WAYPOINT_COORDS", "->v3")
+        Course.px, Course.py = px, py
         try("MAP::SET_WAYPOINT_OFF", "->")
     end
+    if TUNE.route_line > 0 then
+        Course.whole = Course.draw(from, finish)
+        Course.line = Course.whole
+    end
     Course.lead()
+    Course.mark_later()
+    Course.arrows.begin(from, finish)
 end
 function Course.step()
     local count = #Course.at
@@ -3526,6 +4206,10 @@ function Course.step()
     while Course.n < count and here.s > Course.at[Course.n] - 8 do
         Course.n += 1
         Course.unmark()
+        if Course.later[Course.n] ~= nil then
+            pcall(GameUI.remove_blip, Course.later[Course.n])
+            Course.later[Course.n] = nil
+        end
         Course.lead()
     end
     local show = Intro.left <= 0 and Intro.ending <= 0 and slow_until == nil and down_at == nil
@@ -3536,19 +4220,24 @@ function Course.step()
     if Course.told < Course.n - 1 then
         Course.told = Course.n - 1
         soft("GRAPHICS::_PLAY_ANIMPOSTFX_STACKHASH", "u32->", 0xD3CE8281) -- the short flash of the game's own races
-        show_now("banner", string.format("Checkpoint %d / %d", Course.told, count), nil, 1.5)
-    end
-    if Course.id == nil then
-        local x, y, z = track_at(Course.at[Course.n], 0)
-        Course.id = GameUI.blip({ coords = { x = x, y = y, z = z + 2.5 }, style = 0x23D3CF94 }) -- the icon of the game's races, minimap only
-        if Course.id ~= nil then
-            soft("MAP::BLIP_ADD_MODIFIER", "i32,u32->b", Course.id, 0x8B95E204)
-            soft("MAP::BLIP_ADD_MODIFIER", "i32,u32->b", Course.id, 0x826769AC)
+        local text = string.format("Checkpoint %d / %d", Course.told, count)
+        if not Board.say(string.upper(text), 1.8) then
+            show_now("banner", text, nil, 1.5)
         end
+    end
+    if Course.id == nil and Course.column == nil then
+        local x, y, z = track_at(Course.at[Course.n], 0)
+        Course.column = Shapes.checkpoint(x, y, z, Course.n == count)
+        if Course.column ~= nil then
+            return
+        end
+        Course.id = GameUI.blip({ coords = { x = x, y = y, z = z + 2.5 }, style = Course.style(if Course.n == count then "last" else "next") or 0x23D3CF94 }) -- like the icon of the game's races
     end
 end
 function Course.close()
     Course.unmark()
+    Course.unmark_later()
+    Course.arrows.clear()
     Course.spot = nil
     Course.at = {}
     if Course.line then
@@ -3567,11 +4256,33 @@ function Course.pin_back()
     if on or marker() or clock > Course.owed then
         Course.owed = nil
     elseif not dead(me()) and N("CAMERA::IS_SCREEN_FADED_IN", "->b") == true then
-        try("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32,f32,i32->", goal.x, goal.y, goal.z, 0)
+        try("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32,f32,i32->", Course.px, Course.py, 0.0, 0)
     end
 end
 
 Closing.course = Course.close
+
+-- The races on the map. Their lines come from the game's own GPS, taken once: x y z, only the points where the way bends.
+type Race = { name: string, km: number, x: number, y: number, z: number, gx: number, gy: number, split: { string }?, line: string }
+-- They are in lib/road_rage_routes.luau: one script may only be so long.
+local RACES: { Race } = {}
+local RACE_WORDS: { [string]: { number } } = {} -- where each name is in road_rage_races.png
+do
+    local ok, list = pcall(require, "road_rage_routes")
+    if ok and type(list) == "table" and list.races ~= nil then
+        RACES, RACE_WORDS = list.races, list.words
+    else
+        log("no races on the map: lib/road_rage_routes.luau is missing")
+    end
+end
+function Races.points(race: Race): { { x: number, y: number, z: number } }
+    local list = {}
+    for _, p in string.split(race.line, ";") do
+        local v = string.split(p, " ")
+        table.insert(list, { x = tonumber(v[1]) :: number, y = tonumber(v[2]) :: number, z = tonumber(v[3]) :: number })
+    end
+    return list
+end
 
 -- Where the race begins: the first straight piece of the route.
 local function start_spot(): number
@@ -3587,7 +4298,8 @@ local function start_spot(): number
     return 6
 end
 
-local function start(from: number?)
+-- again: the race you were just in, on the same route.
+local function start(from: number?, race: Race?, again: boolean?)
     run += 1
     local mine = run
     Roam.leave()
@@ -3595,15 +4307,17 @@ local function start(from: number?)
     takedowns, taken_hits, crashes, your_wrecks = 0, 0, 0, 0
     Combo.at = -100
     back, slams, cleared = 0, 0, 0
-    environment(true)
-    Banner.ready()
     local ped = me()
+    Racer.ped, Racer.god = ped, is_god(ped)
+    environment(true)
+    Races.clear()
+    Banner.ready()
     try("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", ped, true)
     if not load_models(mine, { DRIVER, table.unpack(MODELS) }) then
         busy = false
         return
     end
-    you = if N("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", ped, false) == true then N("PED::GET_VEHICLE_PED_IS_USING", "h->h", ped) else nil
+    you = Roam.yours()
     busy = false
     if not alive(you) then
         say("Get in a car first")
@@ -3611,14 +4325,33 @@ local function start(from: number?)
         return
     end
     find_hidden()
+    Racer.note(you :: string)
     prepare_car(you :: string)
     do
         local x, y, z = pos(you :: string)
         local _, gx, gy, gz = try("MAP::_GET_WAYPOINT_COORDS", "->v3")
-        goal = { x = gx, y = gy, z = gz }
-        Results.now = { sx = math.floor(x), sy = math.floor(y), gx = math.floor(gx), gy = math.floor(gy) }
+        if not again then
+            goal = { x = gx, y = gy, z = gz }
+        end
+        Course.own = race
+        local line = if race ~= nil then Races.points(race) else nil
+        if race ~= nil and line ~= nil then
+            goal = line[#line]
+            x, y, gx, gy = race.x, race.y, goal.x, goal.y
+        end
+        if again then
+            x, y = Results.now.sx, Results.now.sy
+        else
+            Results.now = { sx = math.floor(x), sy = math.floor(y), gx = math.floor(gx), gy = math.floor(gy) }
+        end
         local why: string? = nil
-        why = route_track()
+        if again then
+        elseif line ~= nil then
+            use_track(as_track(line))
+            measured = 0
+        else
+            why = route_track()
+        end
         if why == nil and TRACK_M < 400 then
             why = "too short"
         end
@@ -3632,6 +4365,15 @@ local function start(from: number?)
         here = locate(x, y, nil)
         good_s = here.s
         busy = true
+        fade_out()
+        for _ = 1, 150 do -- moved to the start with the phone in hand, its controls could stay on the screen
+            if not Racer.phone_out() then
+                break
+            end
+            if not wait_frames(1, mine) then
+                return
+            end
+        end
         if not jump(from or start_spot(), 14, mine) then
             return
         end
@@ -3647,7 +4389,7 @@ local function start(from: number?)
     Lives.set(way)
     Board.from = here.s
     if TUNE.intro > 0 then
-        title("Get ready", "", TUNE.intro)
+        title("Get ready", if race ~= nil then race.name else "", TUNE.intro)
     else
         title("Go!", "", 1)
     end
@@ -3701,7 +4443,10 @@ local function tick(dt: number)
         return
     end
     local car = you :: string
-    if Lives.stage == 0 and N("PED::IS_PED_IN_VEHICLE", "h,h,b,b,b->b", me(), car, false, false, false) ~= true then
+    if Racer.cut() then
+        return
+    end
+    if Lives.stage == 0 and N("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", car, -1) ~= me() then
         stop("you got out")
         return
     end
@@ -3710,7 +4455,7 @@ local function tick(dt: number)
         full_health()
     end
     if down_at == nil then
-        soft("VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE", "h,f32->", car, TUNE.power)
+        soft("VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE", "h,f32->", car, TUNE.power) -- every frame: the game drops it after one
         handling(dt, car)
         steady(you :: string, here.s)
     end
@@ -3720,7 +4465,14 @@ local function tick(dt: number)
     here = locate(x, y, here.s)
     your_v = v
     if Intro.ending > 0 then
-        if not Intro.end_step(dt) then
+        if Course.line then -- over the line: nothing left to lead to
+            Course.line = false
+            try("PATH::_STOP_ROUTE_IN_GPS_SLOT", "i32->", 2)
+        end
+        local pick = Intro.end_step(dt)
+        if pick == 2 then
+            table.insert(pending, { restart = true })
+        elseif pick ~= nil then
             stop("finished")
         end
         return
@@ -3740,7 +4492,7 @@ local function tick(dt: number)
         good_s = here.s
     end
     if (x - goal.x) ^ 2 + (y - goal.y) ^ 2 < 45 * 45 or (here.s > TRACK_M - 25 and off_goal(x, y)) then
-        Course.pin = false -- arrived: it stays away
+        Course.pin = Course.pin and Course.own ~= nil -- arrived: it stays away, unless it was for somewhere else
         if not Intro.finish() then
             say(Goals.result())
             stop("arrived")
@@ -3762,6 +4514,8 @@ local function tick(dt: number)
         return
     end
     Calls.step(dt, car, down_at == nil and clock > safe_until and clock - touch_at > 1)
+    Traffic.open = Intro.left <= 0 and Intro.ending <= 0
+    Slow.step(dt, v)
     sweep(dt, x, y, z)
     line_up()
     local attackers = if Intro.left > 0 or clock < Respawn.quiet then 99 else 0
@@ -3782,7 +4536,7 @@ local function tick(dt: number)
         end
     end
     drive_wrecks()
-    if #rivals < TUNE.pack and clock > spawn_after and v > 8 and here.s < TRACK_M - 180 then
+    if #rivals < TUNE.pack and clock > spawn_after and (v > 8 or Slow.risk > 0) and here.s < TRACK_M - 180 then
         spawn_after = clock + (if add_rival() then 0.4 else 0.2)
     end
 
@@ -3816,7 +4570,21 @@ local function tick(dt: number)
 end
 
 -- The dark bar along the top on takedowns and your own wrecks. Banner draws it, with the words on it.
-local Screen = {}
+local WHEEL = vise.joaat("INPUT_OPEN_WHEEL_MENU")
+local Screen = { wheel = 0.0 }
+-- Our pictures lie above the game's display, but under its wheel menu: the game draws both on one level and fades the display out for the wheel.
+function Screen.under(dt: number)
+    local _, held = soft("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, WHEEL)
+    Screen.wheel = if held == true then 0.35 else math.max(Screen.wheel - dt, 0) -- it takes a moment to fade away
+    if Screen.wheel > 0 then
+        soft("GRAPHICS::SET_SCRIPT_GFX_DRAW_ORDER", "i32->", 2)
+    end
+end
+function Screen.over()
+    if Screen.wheel > 0 then
+        soft("GRAPHICS::SET_SCRIPT_GFX_DRAW_ORDER", "i32->", 4) -- all scripts share it; 4 is the game's own
+    end
+end
 function Screen.step(dt: number)
     local want = if on and not busy and (slow_until ~= nil or down_at ~= nil or Banner.in_bar()) then 1 else 0
     Banner.level += math.clamp(want - Banner.level, -4 * dt, 5 * dt)
@@ -3963,7 +4731,7 @@ end)()
 Closing.sparks = Sparks.clear
 Calls.sparks = Sparks.hit
 
--- The pink dot at the next checkpoint. Drawn, because the game shows its own markers only within about 100 m; same look as those.
+-- The pink dot at the next checkpoint, only if the game's own column can't be made. Drawn, because the game shows its own markers only within about 100 m; same look as those.
 -- (A drawn cylinder like in the game's races was tried: it lies over signs and poles.)
 local Dot = (function()
     local M = {}
@@ -3971,8 +4739,8 @@ local Dot = (function()
     local bx, by = buffer.create(4), buffer.create(4)
     function M.step()
         at = nil
-        local p = Course.spot
-        if p == nil or TUNE.dot <= 0 or not on or busy or Board.phone or Intro.left > 0 or Intro.ending > 0 or slow_until ~= nil or down_at ~= nil
+        local p = if on and Course.column == nil and Screen.wheel <= 0 then Course.spot else nil
+        if p == nil or TUNE.dot <= 0 or busy or Board.phone or Intro.left > 0 or Intro.ending > 0 or slow_until ~= nil or down_at ~= nil
             or fading or N("CAMERA::IS_SCREEN_FADED_IN", "->b") ~= true then
             return
         end
@@ -4052,6 +4820,176 @@ Marks = (function()
     return M
 end)()
 
+-- Race starts: an icon on the map and over the road, and when you stop there a notice. Gas and brake together start it.
+-- After loading another save the icons may be gone and their numbers belong to other markers: those are left alone.
+function Races.ours(i: number): boolean
+    local ok, x, y = try("MAP::GET_BLIP_COORDS", "i32->v3", Races.icons[i])
+    return ok and math.abs(x - RACES[i].x) < 2 and math.abs(y - RACES[i].y) < 2
+end
+function Races.drop(i: number)
+    if Races.icons[i] ~= nil and Races.ours(i) then
+        pcall(GameUI.remove_blip, Races.icons[i])
+    end
+    Races.icons[i] = nil
+end
+function Races.clear()
+    for i in RACES do
+        Races.drop(i)
+    end
+    table.clear(Races.icons)
+    Races.shown, Races.pinned = false, nil
+    Races.near, Races.held = nil, 0
+end
+-- Own category "Road Rage" in the big map's filters. The icons are children of the game's Activities style itself (0xC277C3A0; a child of one of its children isn't
+-- shown at all): small dots on the map that open up when you zoom in. Such icons are only on the radar close by (the nearest race gets the modifier that keeps it at
+-- the edge) and not known to show over the road. So a race you are at has a child of the mission style, which does.
+function Races.style(here_now: boolean): number
+    local made = Races.made[here_now]
+    if made == nil then
+        if Races.row == nil then
+            local ok, id, why = pcall(GameUI.map.row, "road_rage", { label = "Road Rage", image = "road_rage/road_rage_map.png", glyph = true })
+            if not ok or id == nil then
+                log("map category: " .. tostring(if ok then why else id))
+            end
+            Races.row = if ok and id ~= nil then id else 0
+        end
+        local parent = if here_now then 0x1857A152 else 0xC277C3A0
+        local ok, id, why = pcall(GameUI.map.style, if here_now then "road_rage_near" else "road_rage_race", { parent = parent, sprite = vise.joaat("BLIP_ACTIVITY_RACING_STREET"),
+            category = if Races.row ~= 0 then Races.row else nil })
+        if not ok or id == nil then
+            log("race icon: " .. tostring(if ok then why else id))
+        end
+        made = if ok and id ~= nil then id else parent
+        Races.made[here_now] = made
+    end
+    return made
+end
+function Races.icon(i: number, near: boolean)
+    Races.drop(i)
+    local race = RACES[i]
+    local here_now = near and Races.close
+    local id, why = GameUI.blip({ coords = { x = race.x, y = race.y, z = race.z + 1 }, style = Races.style(here_now), text = race.name })
+    if id == nil then
+        log("no icon for " .. race.name .. ": " .. tostring(why))
+    else
+        soft("MAP::BLIP_ADD_MODIFIER", "i32,u32->b", id, 0x369088DE) -- the game's own black on pink: with colours in the style the map's list shows it white
+    end
+    if id ~= nil and not here_now then
+        soft("MAP::BLIP_ADD_MODIFIER", "i32,u32->b", id, 0x14913567) -- ZOOM_0: from which zoom the dot opens up
+        if near then
+            soft("MAP::BLIP_ADD_MODIFIER", "i32,u32->b", id, vise.joaat("BLIP_MODIFIER_RADAR_EDGE_ALWAYS"))
+        end
+    end
+    Races.icons[i] = id
+end
+function Races.show()
+    local x, y = pos(me())
+    local best, far = nil, math.huge
+    for i, race in RACES do
+        local d = (race.x - x) ^ 2 + (race.y - y) ^ 2 
+        if i == Races.pinned then
+            d *= 0.8 -- so two starts equally far away don't take turns
+        end
+        if d < far then
+            best, far = i, d
+        end
+    end
+    local race = if best ~= nil then RACES[best] else nil
+    if race == nil then
+        return
+    end
+    local close = (race.x - x) ^ 2 + (race.y - y) ^ 2 < (if Races.close then 180 else 150) ^ 2
+    if Races.shown and best == Races.pinned and close == Races.close then
+        return
+    end
+    Races.close = close
+    for i in RACES do
+        if not Races.shown or i == best or i == Races.pinned then
+            Races.icon(i, i == best)
+        end
+    end
+    Races.shown, Races.pinned = true, best
+end
+function Races.tell(race: Race)
+    local aims = Goals.count_for(race.km * 1000)
+    local best = Results.find({ sx = race.x, sy = race.y, gx = race.gx, gy = race.gy })
+    local text = string.format("%s, %.1f km. Takedowns: %d bronze, %d silver, %d gold.", race.name, race.km, aims[1], aims[2], aims[3])
+    if best ~= nil then
+        local medal = ({ "bronze", "silver", "gold" })[best.medal]
+        text ..= string.format(" Your best: %d%s.", best.downs, if medal ~= nil then ", " .. medal else "")
+    end
+    show_now("tip", "Road Rage", text .. " Hold gas and brake to start.", 7)
+end
+function Races.step(dt: number)
+    Races.look_in -= dt
+    if Races.look_in <= 0 then
+        Races.look_in = 0.25
+        Roam.look()
+        if Roam.why ~= nil then
+            if Races.shown then
+                Races.clear()
+            end
+            return
+        end
+        Races.show()
+        Races.check_in -= 0.25
+        if Races.check_in <= 0 then
+            Races.check_in = 2
+            local lost = 0
+            for i in RACES do
+                if Races.icons[i] ~= nil and not Races.ours(i) then
+                    lost += 1
+                    Races.icon(i, i == Races.pinned)
+                end
+            end
+            if lost > 0 then
+                log(lost .. " race icons were gone, put back")
+            end
+        end
+        local x, y, z = pos(me())
+        local best, far = nil, 260.0
+        for i, race in RACES do
+            local d = math.sqrt((race.x - x) ^ 2 + (race.y - y) ^ 2)
+            if d < far and math.abs(race.z - z) < 12 then
+                best, far = i, d
+            end
+        end
+        Races.near = if best ~= nil and far < TUNE.race_near then best else nil
+        if best == nil or far > 60 then
+            Races.told = nil
+        end
+        if Races.near ~= nil and Roam.yours() == nil then
+            Races.near = nil -- on foot
+        end
+    end
+    local i = Races.near
+    if i == nil or Roam.why ~= nil then
+        Races.held, Races.armed = 0, false
+        return
+    end
+    local vx, vy = vel(me())
+    local v = math.sqrt(vx * vx + vy * vy)
+    if Races.told ~= i and v < 6 then
+        Races.told = i
+        Races.tell(RACES[i])
+    end
+    local _, gas = try("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", 0, GAS_PEDAL)
+    local _, brake = try("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", 0, BRAKE_PEDAL)
+    local both = type(gas) == "number" and type(brake) == "number" and gas > 0.5 and brake > 0.5
+    if not both then
+        Races.armed = true -- both let go once: not from the braking you came in with, or the race before
+        Races.held = 0
+    elseif Races.armed and v < 6 then
+        Races.held += dt
+        soft("PAD::SET_CONTROL_SHAKE", "i32,i32,i32->", 0, 60, math.floor(40 + 120 * math.min(Races.held / TUNE.race_hold, 1)))
+        if Races.held >= TUNE.race_hold then
+            Races.held, Races.armed = 0, false
+            Lives.promised = nil
+            table.insert(pending, { start = true, race = i })
+        end
+    end
+end
+
 
 local App: any = nil
 local function command(p: any)
@@ -4068,13 +5006,35 @@ local function command(p: any)
             stop("asked")
         end
     end
+    if p.restart and on and Lives.stage == 0 and TRACK_M >= 400 then
+        local race = Course.own
+        local pin = Course.pin or race == nil -- your marker comes back when this one is called off
+        local mine = run
+        busy = true
+        fade_out()
+        if wait_frames(25, mine) then
+            stop("again")
+            start(nil, race, true)
+            if on and pin and not marker() then
+                Course.pin = true
+            end
+        end
+    end
     if p.start then
         if on then
-            stop("again")
+            stop("called off")
         end
         Lives.promised = if type(p.metres) == "number" then p.metres else nil
-        local raceway = false
-        start(if type(p.at) == "number" then p.at elseif raceway then 600 else nil) -- 600: past the start line of the game's own time trial
+        Roam.look() -- also here: something can have begun since you pressed the button
+        if Roam.why ~= nil then
+            say(Roam.why)
+            return
+        end
+        if Roam.yours() == nil then
+            say("Get in a car first") -- also as a passenger, on a bike or in a boat
+            return
+        end
+        start(if type(p.at) == "number" then p.at else nil, if type(p.race) == "number" then RACES[p.race] else nil)
     end
 end
 
@@ -4104,407 +5064,14 @@ App = (function()
     local target, target_was, linked, drawn = -1, -1, false, 0
     local phone: string? = nil
 
-    local FACES: { [string]: { px: number, ascent: number, glyphs: { [number]: { number } } } } = {
-        regular = { px = 40, ascent = 39, glyphs = {
-        [32] = {0, 0, 0, 0, 0, 0, 11.0},
-        [33] = {353, 745, 16, 33, -2, 8, 12.0},
-        [34] = {369, 745, 23, 33, -2, 8, 19.0},
-        [35] = {392, 745, 29, 33, -2, 8, 25.0},
-        [36] = {356, 552, 30, 42, -2, 3, 26.0},
-        [37] = {421, 745, 43, 33, -2, 8, 39.0},
-        [38] = {464, 745, 30, 33, -2, 8, 26.0},
-        [39] = {494, 745, 16, 33, -2, 8, 12.0},
-        [40] = {774, 597, 19, 40, -2, 6, 15.0},
-        [41] = {793, 597, 19, 40, -2, 6, 15.0},
-        [42] = {510, 745, 24, 33, -2, 8, 20.0},
-        [43] = {1297, 878, 30, 25, -2, 16, 26.0},
-        [44] = {0, 904, 16, 15, -2, 33, 12.0},
-        [45] = {1841, 878, 22, 19, -2, 22, 18.0},
-        [46] = {360, 904, 16, 9, -2, 32, 12.0},
-        [47] = {1109, 597, 18, 39, -2, 6, 14.0},
-        [48] = {534, 745, 29, 33, -2, 8, 25.0},
-        [49] = {563, 745, 20, 33, -2, 8, 16.0},
-        [50] = {583, 745, 28, 33, -2, 8, 24.0},
-        [51] = {611, 745, 29, 33, -2, 8, 25.0},
-        [52] = {640, 745, 30, 33, -2, 8, 26.0},
-        [53] = {670, 745, 28, 33, -2, 8, 24.0},
-        [54] = {698, 745, 29, 33, -2, 8, 25.0},
-        [55] = {727, 745, 27, 33, -2, 8, 23.0},
-        [56] = {754, 745, 29, 33, -2, 8, 25.0},
-        [57] = {783, 745, 29, 33, -2, 8, 25.0},
-        [58] = {1327, 878, 16, 25, -2, 16, 12.0},
-        [59] = {72, 845, 16, 32, -2, 16, 12.0},
-        [60] = {798, 845, 30, 26, -2, 15, 26.0},
-        [61] = {1594, 878, 30, 22, -2, 19, 26.0},
-        [62] = {828, 845, 30, 26, -2, 15, 26.0},
-        [63] = {812, 745, 24, 33, -2, 8, 20.0},
-        [64] = {812, 597, 43, 40, -2, 9, 39.0},
-        [65] = {836, 745, 32, 33, -2, 8, 28.0},
-        [66] = {868, 745, 30, 33, -2, 8, 26.0},
-        [67] = {898, 745, 33, 33, -2, 8, 29.0},
-        [68] = {931, 745, 33, 33, -2, 8, 29.0},
-        [69] = {964, 745, 28, 33, -2, 8, 24.0},
-        [70] = {992, 745, 28, 33, -2, 8, 24.0},
-        [71] = {1020, 745, 34, 33, -2, 8, 30.0},
-        [72] = {1054, 745, 34, 33, -2, 8, 30.0},
-        [73] = {1088, 745, 15, 33, -2, 8, 11.0},
-        [74] = {1103, 745, 27, 33, -2, 8, 23.0},
-        [75] = {1130, 745, 31, 33, -2, 8, 27.0},
-        [76] = {1161, 745, 27, 33, -2, 8, 23.0},
-        [77] = {1188, 745, 40, 33, -2, 8, 36.0},
-        [78] = {1228, 745, 34, 33, -2, 8, 30.0},
-        [79] = {1262, 745, 35, 33, -2, 8, 31.0},
-        [80] = {1297, 745, 30, 33, -2, 8, 26.0},
-        [81] = {1243, 638, 35, 36, -2, 8, 31.0},
-        [82] = {1327, 745, 30, 33, -2, 8, 26.0},
-        [83] = {1357, 745, 30, 33, -2, 8, 26.0},
-        [84] = {1387, 745, 30, 33, -2, 8, 26.0},
-        [85] = {1417, 745, 34, 33, -2, 8, 30.0},
-        [86] = {1451, 745, 32, 33, -2, 8, 28.0},
-        [87] = {1483, 745, 43, 33, -2, 8, 39.0},
-        [88] = {1526, 745, 31, 33, -2, 8, 27.0},
-        [89] = {1557, 745, 31, 33, -2, 8, 27.0},
-        [90] = {1588, 745, 29, 33, -2, 8, 25.0},
-        [91] = {1761, 552, 19, 41, -2, 5, 15.0},
-        [92] = {1127, 597, 18, 39, -2, 6, 14.0},
-        [93] = {1780, 552, 19, 41, -2, 5, 15.0},
-        [94] = {88, 845, 23, 32, -2, 9, 19.0},
-        [95] = {415, 904, 23, 8, -2, 36, 18.0},
-        [96] = {1760, 638, 17, 35, -2, 6, 13.0},
-        [97] = {858, 845, 26, 26, -2, 15, 22.0},
-        [98] = {1617, 745, 29, 33, -2, 8, 25.0},
-        [99] = {884, 845, 27, 26, -2, 15, 23.0},
-        [100] = {1646, 745, 29, 33, -2, 8, 25.0},
-        [101] = {911, 845, 27, 26, -2, 15, 23.0},
-        [102] = {1777, 638, 19, 35, -2, 6, 15.0},
-        [103] = {658, 710, 29, 34, -2, 15, 25.0},
-        [104] = {1675, 745, 28, 33, -2, 8, 24.0},
-        [105] = {687, 710, 14, 34, -2, 7, 10.0},
-        [106] = {386, 552, 15, 42, -3, 7, 10.0},
-        [107] = {1703, 745, 26, 33, -2, 8, 22.0},
-        [108] = {1729, 745, 14, 33, -2, 8, 10.0},
-        [109] = {938, 845, 39, 26, -2, 15, 35.0},
-        [110] = {977, 845, 28, 26, -2, 15, 24.0},
-        [111] = {1005, 845, 28, 26, -2, 15, 24.0},
-        [112] = {701, 710, 29, 34, -2, 15, 25.0},
-        [113] = {730, 710, 29, 34, -2, 15, 25.0},
-        [114] = {1033, 845, 19, 26, -2, 15, 15.0},
-        [115] = {1052, 845, 25, 26, -2, 15, 21.0},
-        [116] = {289, 845, 17, 31, -2, 10, 13.0},
-        [117] = {1077, 845, 28, 26, -2, 15, 24.0},
-        [118] = {1105, 845, 26, 26, -2, 15, 22.0},
-        [119] = {1131, 845, 37, 26, -2, 15, 33.0},
-        [120] = {1168, 845, 26, 26, -2, 15, 22.0},
-        [121] = {759, 710, 26, 34, -2, 15, 22.0},
-        [122] = {1194, 845, 26, 26, -2, 15, 22.0},
-        [123] = {1799, 552, 21, 41, -2, 5, 17.0},
-        [124] = {1934, 198, 17, 52, -2, -2, 13.0},
-        [125] = {1820, 552, 21, 41, -2, 5, 17.0},
-        [126] = {1671, 878, 30, 20, -2, 21, 26.0},
-        [183] = {1701, 878, 16, 20, -2, 21, 12.0},
-        } },
-        medium = { px = 40, ascent = 39, glyphs = {
-        [32] = {0, 0, 0, 0, 0, 0, 11.0},
-        [33] = {1165, 779, 16, 33, -2, 8, 12.0},
-        [34] = {1181, 779, 24, 33, -2, 8, 20.0},
-        [35] = {1205, 779, 30, 33, -2, 8, 26.0},
-        [36] = {281, 597, 30, 41, -2, 4, 26.0},
-        [37] = {1235, 779, 44, 33, -2, 8, 40.0},
-        [38] = {1279, 779, 30, 33, -2, 8, 26.0},
-        [39] = {1309, 779, 17, 33, -2, 8, 13.0},
-        [40] = {882, 597, 19, 40, -2, 6, 15.0},
-        [41] = {901, 597, 19, 40, -2, 6, 15.0},
-        [42] = {1326, 779, 25, 33, -2, 8, 21.0},
-        [43] = {1427, 878, 31, 25, -2, 16, 27.0},
-        [44] = {37, 904, 16, 15, -2, 33, 12.0},
-        [45] = {1948, 878, 23, 18, -2, 23, 19.0},
-        [46] = {304, 904, 16, 10, -2, 31, 12.0},
-        [47] = {1280, 597, 19, 39, -2, 6, 15.0},
-        [48] = {1351, 779, 30, 33, -2, 8, 26.0},
-        [49] = {1381, 779, 21, 33, -2, 8, 17.0},
-        [50] = {1402, 779, 29, 33, -2, 8, 25.0},
-        [51] = {1431, 779, 29, 33, -2, 8, 25.0},
-        [52] = {1460, 779, 30, 33, -2, 8, 26.0},
-        [53] = {1490, 779, 28, 33, -2, 8, 24.0},
-        [54] = {1518, 779, 29, 33, -2, 8, 25.0},
-        [55] = {1547, 779, 27, 33, -2, 8, 23.0},
-        [56] = {1574, 779, 29, 33, -2, 8, 25.0},
-        [57] = {1603, 779, 29, 33, -2, 8, 25.0},
-        [58] = {1458, 878, 16, 25, -2, 16, 12.0},
-        [59] = {205, 845, 17, 32, -2, 16, 13.0},
-        [60] = {698, 845, 31, 27, -2, 14, 27.0},
-        [61] = {1624, 878, 31, 22, -2, 19, 27.0},
-        [62] = {729, 845, 31, 27, -2, 14, 27.0},
-        [63] = {1632, 779, 25, 33, -2, 8, 21.0},
-        [64] = {920, 597, 43, 40, -2, 9, 39.0},
-        [65] = {1657, 779, 32, 33, -2, 8, 28.0},
-        [66] = {1689, 779, 30, 33, -2, 8, 26.0},
-        [67] = {1719, 779, 33, 33, -2, 8, 29.0},
-        [68] = {1752, 779, 33, 33, -2, 8, 29.0},
-        [69] = {1785, 779, 28, 33, -2, 8, 24.0},
-        [70] = {1813, 779, 28, 33, -2, 8, 24.0},
-        [71] = {1841, 779, 34, 33, -2, 8, 30.0},
-        [72] = {1875, 779, 34, 33, -2, 8, 30.0},
-        [73] = {1909, 779, 15, 33, -2, 8, 11.0},
-        [74] = {1924, 779, 27, 33, -2, 8, 23.0},
-        [75] = {1951, 779, 32, 33, -2, 8, 28.0},
-        [76] = {1983, 779, 27, 33, -2, 8, 23.0},
-        [77] = {0, 812, 41, 33, -2, 8, 37.0},
-        [78] = {41, 812, 34, 33, -2, 8, 30.0},
-        [79] = {75, 812, 35, 33, -2, 8, 31.0},
-        [80] = {110, 812, 30, 33, -2, 8, 26.0},
-        [81] = {320, 675, 35, 35, -2, 8, 31.0},
-        [82] = {140, 812, 30, 33, -2, 8, 26.0},
-        [83] = {170, 812, 30, 33, -2, 8, 26.0},
-        [84] = {200, 812, 30, 33, -2, 8, 26.0},
-        [85] = {230, 812, 34, 33, -2, 8, 30.0},
-        [86] = {264, 812, 32, 33, -2, 8, 28.0},
-        [87] = {296, 812, 44, 33, -2, 8, 40.0},
-        [88] = {340, 812, 32, 33, -2, 8, 28.0},
-        [89] = {372, 812, 32, 33, -2, 8, 28.0},
-        [90] = {404, 812, 30, 33, -2, 8, 26.0},
-        [91] = {963, 597, 19, 40, -2, 6, 15.0},
-        [92] = {1299, 597, 19, 39, -2, 6, 15.0},
-        [93] = {982, 597, 19, 40, -2, 6, 15.0},
-        [94] = {434, 812, 23, 33, -2, 8, 19.0},
-        [95] = {438, 904, 23, 8, -2, 37, 19.0},
-        [96] = {355, 675, 17, 35, -2, 6, 13.0},
-        [97] = {0, 878, 27, 26, -2, 15, 23.0},
-        [98] = {457, 812, 29, 33, -2, 8, 25.0},
-        [99] = {27, 878, 27, 26, -2, 15, 23.0},
-        [100] = {486, 812, 29, 33, -2, 8, 25.0},
-        [101] = {54, 878, 28, 26, -2, 15, 24.0},
-        [102] = {1424, 710, 19, 34, -2, 7, 15.0},
-        [103] = {1443, 710, 29, 34, -2, 15, 25.0},
-        [104] = {515, 812, 28, 33, -2, 8, 24.0},
-        [105] = {1472, 710, 14, 34, -2, 7, 10.0},
-        [106] = {1052, 552, 15, 42, -3, 7, 10.0},
-        [107] = {543, 812, 26, 33, -2, 8, 22.0},
-        [108] = {569, 812, 14, 33, -2, 8, 10.0},
-        [109] = {82, 878, 40, 26, -2, 15, 36.0},
-        [110] = {122, 878, 28, 26, -2, 15, 24.0},
-        [111] = {150, 878, 28, 26, -2, 15, 24.0},
-        [112] = {1486, 710, 29, 34, -2, 15, 25.0},
-        [113] = {1515, 710, 29, 34, -2, 15, 25.0},
-        [114] = {178, 878, 19, 26, -2, 15, 15.0},
-        [115] = {197, 878, 26, 26, -2, 15, 22.0},
-        [116] = {306, 845, 18, 31, -2, 10, 14.0},
-        [117] = {223, 878, 28, 26, -2, 15, 24.0},
-        [118] = {251, 878, 27, 26, -2, 15, 23.0},
-        [119] = {278, 878, 37, 26, -2, 15, 33.0},
-        [120] = {315, 878, 26, 26, -2, 15, 22.0},
-        [121] = {1544, 710, 27, 34, -2, 15, 23.0},
-        [122] = {341, 878, 26, 26, -2, 15, 22.0},
-        [123] = {1001, 597, 22, 40, -2, 6, 18.0},
-        [124] = {1951, 198, 18, 52, -2, -2, 14.0},
-        [125] = {1023, 597, 22, 40, -2, 6, 18.0},
-        [126] = {1717, 878, 31, 20, -2, 21, 27.0},
-        [183] = {1655, 878, 16, 21, -2, 20, 12.0},
-        } },
-        semibold = { px = 60, ascent = 59, glyphs = {
-        [32] = {0, 0, 0, 0, 0, 0, 14.0},
-        [33] = {30, 310, 18, 49, -2, 13, 14.0},
-        [34] = {461, 359, 31, 48, -2, 13, 27.0},
-        [35] = {492, 359, 41, 48, -2, 13, 37.0},
-        [36] = {471, 136, 42, 61, -2, 7, 38.0},
-        [37] = {403, 258, 58, 50, -2, 12, 54.0},
-        [38] = {48, 310, 43, 49, -2, 13, 38.0},
-        [39] = {533, 359, 20, 48, -2, 13, 16.0},
-        [40] = {856, 198, 23, 59, -2, 11, 19.0},
-        [41] = {879, 198, 23, 59, -2, 11, 19.0},
-        [42] = {553, 359, 35, 48, -2, 13, 31.0},
-        [43] = {1407, 638, 43, 36, -2, 25, 39.0},
-        [44] = {1748, 878, 18, 20, -2, 50, 14.0},
-        [45] = {1530, 878, 30, 25, -2, 36, 26.0},
-        [46] = {142, 904, 18, 14, -2, 48, 14.0},
-        [47] = {1297, 198, 25, 57, -2, 11, 21.0},
-        [48] = {461, 258, 42, 50, -2, 12, 38.0},
-        [49] = {588, 359, 27, 48, -2, 13, 23.0},
-        [50] = {91, 310, 39, 49, -2, 12, 35.0},
-        [51] = {503, 258, 41, 50, -2, 12, 37.0},
-        [52] = {615, 359, 43, 48, -2, 13, 39.0},
-        [53] = {130, 310, 40, 49, -2, 13, 36.0},
-        [54] = {544, 258, 40, 50, -2, 12, 36.0},
-        [55] = {658, 359, 36, 48, -2, 13, 32.0},
-        [56] = {584, 258, 40, 50, -2, 12, 36.0},
-        [57] = {624, 258, 40, 50, -2, 12, 36.0},
-        [58] = {905, 675, 18, 35, -2, 27, 14.0},
-        [59] = {224, 552, 18, 43, -2, 27, 14.0},
-        [60] = {1730, 597, 43, 38, -2, 23, 39.0},
-        [61] = {324, 845, 43, 31, -2, 30, 39.0},
-        [62] = {1773, 597, 43, 38, -2, 23, 39.0},
-        [63] = {170, 310, 37, 49, -2, 13, 33.0},
-        [64] = {0, 198, 64, 60, -2, 13, 60.0},
-        [65] = {694, 359, 46, 48, -2, 13, 42.0},
-        [66] = {740, 359, 43, 48, -2, 13, 39.0},
-        [67] = {664, 258, 47, 50, -2, 12, 43.0},
-        [68] = {783, 359, 46, 48, -2, 13, 42.0},
-        [69] = {829, 359, 40, 48, -2, 13, 36.0},
-        [70] = {869, 359, 38, 48, -2, 13, 34.0},
-        [71] = {711, 258, 48, 50, -2, 12, 44.0},
-        [72] = {907, 359, 47, 48, -2, 13, 43.0},
-        [73] = {954, 359, 19, 48, -2, 13, 15.0},
-        [74] = {207, 310, 37, 49, -2, 13, 33.0},
-        [75] = {973, 359, 44, 48, -2, 13, 40.0},
-        [76] = {1017, 359, 37, 48, -2, 13, 33.0},
-        [77] = {1054, 359, 57, 48, -2, 13, 53.0},
-        [78] = {1111, 359, 47, 48, -2, 13, 43.0},
-        [79] = {759, 258, 49, 50, -2, 12, 45.0},
-        [80] = {1158, 359, 42, 48, -2, 13, 38.0},
-        [81] = {1648, 198, 49, 53, -2, 12, 45.0},
-        [82] = {1200, 359, 43, 48, -2, 13, 39.0},
-        [83] = {808, 258, 42, 50, -2, 12, 38.0},
-        [84] = {1243, 359, 42, 48, -2, 13, 38.0},
-        [85] = {244, 310, 46, 49, -2, 13, 42.0},
-        [86] = {1285, 359, 45, 48, -2, 13, 41.0},
-        [87] = {1330, 359, 63, 48, -2, 13, 59.0},
-        [88] = {1393, 359, 45, 48, -2, 13, 41.0},
-        [89] = {1438, 359, 45, 48, -2, 13, 40.0},
-        [90] = {1483, 359, 42, 48, -2, 13, 38.0},
-        [91] = {64, 198, 23, 60, -2, 10, 19.0},
-        [92] = {1322, 198, 25, 57, -2, 11, 21.0},
-        [93] = {87, 198, 23, 60, -2, 10, 19.0},
-        [94] = {1467, 504, 31, 47, -2, 14, 27.0},
-        [95] = {271, 904, 33, 11, -2, 56, 28.0},
-        [96] = {1525, 359, 21, 48, -2, 13, 17.0},
-        [97] = {1990, 597, 36, 37, -2, 25, 32.0},
-        [98] = {290, 310, 39, 49, -2, 13, 35.0},
-        [99] = {0, 638, 37, 37, -2, 25, 33.0},
-        [100] = {329, 310, 39, 49, -2, 13, 35.0},
-        [101] = {37, 638, 37, 37, -2, 25, 33.0},
-        [102] = {1546, 359, 25, 48, -2, 13, 21.0},
-        [103] = {1571, 359, 39, 48, -2, 25, 35.0},
-        [104] = {1610, 359, 38, 48, -2, 13, 34.0},
-        [105] = {368, 310, 18, 49, -2, 12, 14.0},
-        [106] = {513, 136, 20, 61, -4, 12, 14.0},
-        [107] = {1648, 359, 37, 48, -2, 13, 32.0},
-        [108] = {1685, 359, 18, 48, -2, 13, 14.0},
-        [109] = {1450, 638, 56, 36, -2, 25, 52.0},
-        [110] = {1506, 638, 38, 36, -2, 25, 34.0},
-        [111] = {74, 638, 38, 37, -2, 25, 34.0},
-        [112] = {1703, 359, 39, 48, -2, 25, 35.0},
-        [113] = {1742, 359, 39, 48, -2, 25, 35.0},
-        [114] = {923, 675, 25, 35, -2, 26, 21.0},
-        [115] = {112, 638, 34, 37, -2, 25, 30.0},
-        [116] = {120, 552, 25, 44, -2, 17, 21.0},
-        [117] = {1544, 638, 38, 36, -2, 26, 34.0},
-        [118] = {948, 675, 36, 35, -2, 26, 32.0},
-        [119] = {984, 675, 52, 35, -2, 26, 48.0},
-        [120] = {1036, 675, 36, 35, -2, 26, 32.0},
-        [121] = {1498, 504, 36, 47, -2, 26, 32.0},
-        [122] = {1072, 675, 34, 35, -2, 26, 30.0},
-        [123] = {110, 198, 29, 60, -2, 10, 25.0},
-        [124] = {999, 0, 24, 77, -2, -2, 20.0},
-        [125] = {139, 198, 29, 60, -2, 10, 25.0},
-        [126] = {569, 845, 43, 28, -2, 33, 39.0},
-        [183] = {400, 845, 18, 30, -2, 31, 14.0},
-        } },
-        bold = { px = 60, ascent = 59, glyphs = {
-        [32] = {0, 0, 0, 0, 0, 0, 13.0},
-        [33] = {1194, 310, 19, 49, -2, 13, 15.0},
-        [34] = {1890, 408, 32, 48, -2, 13, 28.0},
-        [35] = {1922, 408, 43, 48, -3, 13, 38.0},
-        [36] = {1128, 136, 43, 61, -2, 6, 39.0},
-        [37] = {1416, 258, 60, 50, -2, 12, 56.0},
-        [38] = {1213, 310, 44, 49, -2, 13, 39.0},
-        [39] = {1965, 408, 20, 48, -2, 13, 16.0},
-        [40] = {902, 198, 24, 59, -2, 11, 20.0},
-        [41] = {926, 198, 24, 59, -2, 11, 20.0},
-        [42] = {1985, 408, 36, 48, -2, 13, 32.0},
-        [43] = {1582, 638, 43, 36, -2, 25, 39.0},
-        [44] = {1793, 878, 19, 20, -2, 50, 15.0},
-        [45] = {1232, 878, 31, 26, -2, 35, 27.0},
-        [46] = {75, 904, 19, 15, -2, 47, 15.0},
-        [47] = {1347, 198, 26, 57, -2, 11, 22.0},
-        [48] = {1476, 258, 43, 50, -2, 12, 39.0},
-        [49] = {2021, 408, 27, 48, -2, 13, 23.0},
-        [50] = {1257, 310, 40, 49, -2, 12, 36.0},
-        [51] = {182, 258, 41, 51, -2, 11, 37.0},
-        [52] = {0, 456, 43, 48, -2, 13, 39.0},
-        [53] = {1297, 310, 40, 49, -2, 13, 36.0},
-        [54] = {223, 258, 41, 51, -2, 11, 37.0},
-        [55] = {43, 456, 37, 48, -2, 13, 33.0},
-        [56] = {264, 258, 41, 51, -2, 11, 37.0},
-        [57] = {1519, 258, 41, 50, -2, 12, 37.0},
-        [58] = {1790, 675, 19, 35, -2, 27, 15.0},
-        [59] = {289, 552, 19, 43, -2, 27, 15.0},
-        [60] = {1432, 597, 43, 39, -2, 22, 39.0},
-        [61] = {29, 845, 43, 33, -2, 28, 39.0},
-        [62] = {1475, 597, 43, 39, -2, 22, 39.0},
-        [63] = {1337, 310, 38, 49, -2, 13, 34.0},
-        [64] = {412, 198, 64, 60, -2, 13, 60.0},
-        [65] = {80, 456, 47, 48, -2, 13, 43.0},
-        [66] = {127, 456, 43, 48, -2, 13, 39.0},
-        [67] = {1560, 258, 48, 50, -2, 12, 44.0},
-        [68] = {170, 456, 46, 48, -2, 13, 42.0},
-        [69] = {216, 456, 40, 48, -2, 13, 36.0},
-        [70] = {256, 456, 39, 48, -2, 13, 35.0},
-        [71] = {1608, 258, 48, 50, -2, 12, 44.0},
-        [72] = {295, 456, 47, 48, -2, 13, 43.0},
-        [73] = {342, 456, 20, 48, -2, 13, 16.0},
-        [74] = {1375, 310, 38, 49, -2, 13, 34.0},
-        [75] = {362, 456, 45, 48, -2, 13, 41.0},
-        [76] = {407, 456, 37, 48, -2, 13, 33.0},
-        [77] = {444, 456, 58, 48, -2, 13, 54.0},
-        [78] = {502, 456, 48, 48, -2, 13, 44.0},
-        [79] = {1656, 258, 49, 50, -2, 12, 45.0},
-        [80] = {550, 456, 42, 48, -2, 13, 38.0},
-        [81] = {1733, 198, 49, 53, -2, 12, 45.0},
-        [82] = {592, 456, 43, 48, -2, 13, 39.0},
-        [83] = {1705, 258, 43, 50, -2, 12, 39.0},
-        [84] = {635, 456, 42, 48, -2, 13, 38.0},
-        [85] = {1413, 310, 46, 49, -2, 13, 42.0},
-        [86] = {677, 456, 47, 48, -2, 13, 42.0},
-        [87] = {724, 456, 64, 48, -2, 13, 60.0},
-        [88] = {788, 456, 46, 48, -2, 13, 42.0},
-        [89] = {834, 456, 46, 48, -2, 13, 41.0},
-        [90] = {880, 456, 42, 48, -2, 13, 38.0},
-        [91] = {476, 198, 24, 60, -2, 10, 20.0},
-        [92] = {1373, 198, 26, 57, -2, 11, 22.0},
-        [93] = {500, 198, 24, 60, -2, 10, 20.0},
-        [94] = {1609, 504, 32, 47, -2, 14, 28.0},
-        [95] = {238, 904, 33, 12, -2, 56, 29.0},
-        [96] = {922, 456, 22, 48, -2, 13, 18.0},
-        [97] = {620, 638, 37, 37, -2, 25, 33.0},
-        [98] = {1459, 310, 40, 49, -2, 13, 36.0},
-        [99] = {657, 638, 37, 37, -2, 25, 33.0},
-        [100] = {1499, 310, 40, 49, -2, 13, 36.0},
-        [101] = {694, 638, 38, 37, -2, 25, 34.0},
-        [102] = {944, 456, 26, 48, -2, 13, 22.0},
-        [103] = {970, 456, 40, 48, -2, 25, 36.0},
-        [104] = {1010, 456, 39, 48, -2, 13, 35.0},
-        [105] = {1049, 456, 19, 48, -2, 13, 15.0},
-        [106] = {524, 198, 22, 60, -5, 13, 15.0},
-        [107] = {1068, 456, 38, 48, -2, 13, 33.0},
-        [108] = {1106, 456, 19, 48, -2, 13, 15.0},
-        [109] = {1625, 638, 57, 36, -2, 25, 53.0},
-        [110] = {1682, 638, 39, 36, -2, 25, 35.0},
-        [111] = {732, 638, 39, 37, -2, 25, 35.0},
-        [112] = {1125, 456, 40, 48, -2, 25, 36.0},
-        [113] = {1165, 456, 40, 48, -2, 25, 36.0},
-        [114] = {1809, 675, 26, 35, -2, 26, 22.0},
-        [115] = {771, 638, 35, 37, -2, 25, 31.0},
-        [116] = {145, 552, 26, 44, -2, 17, 22.0},
-        [117] = {1721, 638, 39, 36, -2, 26, 35.0},
-        [118] = {1835, 675, 37, 35, -2, 26, 33.0},
-        [119] = {1872, 675, 53, 35, -2, 26, 49.0},
-        [120] = {1925, 675, 36, 35, -2, 26, 32.0},
-        [121] = {1641, 504, 37, 47, -2, 26, 33.0},
-        [122] = {1961, 675, 35, 35, -2, 26, 31.0},
-        [123] = {546, 198, 30, 60, -2, 10, 26.0},
-        [124] = {1023, 0, 25, 77, -2, -2, 21.0},
-        [125] = {576, 198, 30, 60, -2, 10, 26.0},
-        [126] = {470, 845, 43, 29, -2, 32, 39.0},
-        [183] = {418, 845, 19, 30, -2, 31, 15.0},
-        } },
-    }
+    local FACES: { [string]: { px: number, ascent: number, glyphs: { [number]: { number } } } } = require("road_rage_letters")
 
     local function load_pictures()
         if loaded or vise.gameui.picture_load == nil then
             return
         end
         loaded = true
-        for _, name in { "px", "round", "glyphs", "sheet2", "emblem" } do
+        for _, name in { "px", "round", "glyphs", "sheet2", "emblem", "races" } do
             local id = "road_rage_" .. name
             local ok, key, why = Held.load("road_rage/" .. id .. ".png", id)
             if ok and key then
@@ -4647,16 +5214,19 @@ App = (function()
     -- One line of text around the height `cy`; shrinks to fit `room`.
     local function words(x: number, cy: number, s: string, face: string, size: number, c: Colour, align: string?, room: number?)
         local f = FACES[face]
-        local b = BAKED[face .. "|" .. s]
-        if b ~= nil and pics.sheet2 ~= nil then
+        local b, from, sw, sh = BAKED[face .. "|" .. s], "sheet2", SHEET_W, SHEET_H
+        if b == nil then
+            b, from, sw, sh = RACE_WORDS[face .. "|" .. s], "races", 2048, 2048
+        end
+        if b ~= nil and pics[from] ~= nil then
             local k = size / f.px
             if room ~= nil and b[5] * k > room then
                 k = room / b[5]
             end
             local wide = b[5] * k
             local left = if align == "right" then x - wide elseif align == "center" then x - wide / 2 else x
-            sprite("sheet2", left - 4 * k, cy + f.px * k * 0.727 / 2 - f.ascent * k, b[3] * k, b[4] * k, c, 1, b[1] / SHEET_W, b[2] / SHEET_H,
-                (b[1] + b[3]) / SHEET_W, (b[2] + b[4]) / SHEET_H)
+            sprite(from, left - 4 * k, cy + f.px * k * 0.727 / 2 - f.ascent * k, b[3] * k, b[4] * k, c, 1, b[1] / sw, b[2] / sh,
+                (b[1] + b[3]) / sw, (b[2] + b[4]) / sh)
             return
         end
         local w = width(s, face, size)
@@ -4683,18 +5253,33 @@ App = (function()
     local BG, CARD, WHITE, GREY = { 1, 2, 2 }, { 3, 6, 6 }, { 225, 225, 225 }, { 110, 118, 118 }
     local MEDALS = { { "Bronze", { 120, 52, 14 } }, { "Silver", { 120, 128, 132 } }, { "Gold", { 190, 120, 8 } } }
     local ORANGE, OFF, OFF_INK = { 235, 62, 18 }, { 8, 10, 10 }, { 60, 64, 64 }
+    local INK = { 6, 2, 1 } -- on orange
     local LEFT, RIGHT = 40, 650
     local has_marker = false
     local metres: number? = nil -- length of the route
     local best: any = nil -- your best result on it
     local driving = false
     local note, note_left = "", 0.0
-    local focus = 2 -- 1 = drift handling, 2 = the button below
+    local focus = 1 -- 1 = the button, 2 = the races (in a race: cancel), 3 = drift handling
+    local listed, at, top = false, 1, 1 -- the page with the races: open, the chosen one, the first one shown
+    local ROWS = 7
+    local bests: { any } = {}
+    local done = 0
+    local function look_races()
+        done = 0
+        for i, race in RACES do
+            bests[i] = Results.find({ sx = race.x, sy = race.y, gx = race.gx, gy = race.gy }) or false
+            if bests[i] then
+                done += 1
+            end
+        end
+    end
     local look_in = 0.0
 
     local function look()
+        look_races()
         has_marker = marker()
-        driving = N("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", me(), false) == true
+        driving = Roam.yours() ~= nil
         metres = nil
         local line = if has_marker then gps_line() else nil
         if line ~= nil then
@@ -4762,51 +5347,104 @@ App = (function()
         words(RIGHT - 26, y + 74, string.format("%d:%02d", best.secs // 60, best.secs % 60), "bold", 34, WHITE, "right")
     end
     local function drift_row(y: number)
-        local mine = focus == 1
+        local mine = focus == 3
         box(LEFT, y, RIGHT - LEFT, 100, 28, if mine then ORANGE else CARD)
-        words(LEFT + 26, y + 50, "Drift handling", "regular", 26, if mine then WHITE else GREY)
-        words(RIGHT - 26, y + 50, if mine then "< " .. Settings.drift_name() .. " >" else Settings.drift_name(), "bold", 34, WHITE, "right")
+        words(LEFT + 26, y + 50, "Drift handling", "regular", 26, if mine then INK else GREY)
+        words(RIGHT - 26, y + 50, if mine then "< " .. Settings.drift_name() .. " >" else Settings.drift_name(), "bold", 34, if mine then INK else WHITE, "right")
     end
-    local function button(text: string, ready: boolean)
-        box(LEFT, 1040, RIGHT - LEFT, 104, 52, if ready and focus == 2 then ORANGE else OFF)
-        words(W / 2, 1092, text, "bold", 42, if ready then WHITE else OFF_INK, "center", 540)
+    local function button(y: number, text: string, ready: boolean, mine: boolean)
+        box(LEFT, y, RIGHT - LEFT, 104, 52, if ready and mine then ORANGE else OFF)
+        words(W / 2, y + 52, text, "bold", 42, if not ready then OFF_INK elseif mine then INK else WHITE, "center", 540)
+    end
+    local function races_row(y: number)
+        local mine = focus == 2
+        box(LEFT, y, RIGHT - LEFT, 100, 28, if mine then ORANGE else CARD)
+        words(LEFT + 26, y + 50, "Races on the map", "regular", 26, if mine then INK else GREY)
+        words(RIGHT - 26, y + 50, string.format("%d / %d >", done, #RACES), "bold", 34, if mine then INK else WHITE, "right")
+    end
+    local function races_page()
+        words(LEFT, 84, "Races", "bold", 46, WHITE)
+        words(RIGHT, 84, string.format("%d / %d", done, #RACES), "bold", 46, WHITE, "right")
+        words(RIGHT - 20 - width(string.format("%d / %d", done, #RACES), "bold", 46), 88, "finished", "regular", 26, GREY, "right")
+        for k = 0, ROWS - 1 do
+            local i = top + k
+            local race = RACES[i]
+            if race == nil then
+                break
+            end
+            local y, mine, won = 134 + k * 118, i == at, bests[i]
+            local ink, dim = if mine then INK else WHITE, if mine then INK else GREY
+            box(LEFT, y, RIGHT - LEFT, 104, 28, if mine then ORANGE else CARD)
+            local below = y + 74
+            if race.split ~= nil then
+                words(LEFT + 26, y + 24, race.split[1], "semibold", 27, ink, nil, 558)
+                words(LEFT + 26, y + 52, race.split[2], "semibold", 27, ink, nil, 558)
+                below = y + 82
+            else
+                words(LEFT + 26, y + 36, race.name, "semibold", 34, ink, nil, 558)
+            end
+            words(LEFT + 26, below, string.format("%.1f km", race.km), "regular", 26, dim)
+            if won then
+                local medal = MEDALS[won.medal]
+                words(LEFT + 150, below, if medal ~= nil then medal[1] else "No medal", "regular", 26, if medal ~= nil and not mine then medal[2] else dim)
+                words(RIGHT - 26, below, string.format("%d:%02d", won.secs // 60, won.secs % 60), "bold", 28, ink, "right")
+            else
+                words(LEFT + 150, below, "Not finished yet", "regular", 26, dim)
+            end
+        end
+        if note_left > 0 then
+            words(W / 2, 988, note, "medium", 28, ORANGE, "center", RIGHT - LEFT)
+        end
+        button(1020, "Set GPS", true, true)
     end
     local function paint()
         rect(0, 0, W, H, BG)
-        sprite("emblem", LEFT, 64, 120, 120, WHITE, 1, 0, 0, 1, 1)
-        words(LEFT + 146, 124, NAME, "bold", 66, WHITE)
-        words(LEFT, 222, "Pedal to the medal and meddle on the metal!", "regular", 29, GREY, nil, RIGHT - LEFT)
-        if on then
-            words(LEFT, 312, "Race is on", "semibold", 44, WHITE)
-            card(LEFT, 362, 295, "Progress", Board.done .. "%")
-            card(LEFT + 315, 362, 295, "To go", long(math.max(TRACK_M - here.s, 0)))
-            card(LEFT, 528, 295, "Takedowns", takedowns .. " / " .. Goals.next())
-            card(LEFT + 315, 528, 295, "Lives", Lives.left .. " / " .. Lives.all)
-            best_card(694)
-            drift_row(818)
-            button("Cancel event", true)
+        if not on and Roam.why ~= nil then
+            sprite("emblem", W / 2 - 80, 380, 160, 160, GREY, 1, 0, 0, 1, 1)
+            words(W / 2, 610, Roam.why, "bold", 46, WHITE, "center", RIGHT - LEFT)
+            words(W / 2, 666, "Races are for when you roam free.", "regular", 26, GREY, "center", RIGHT - LEFT)
             return
         end
-        words(LEFT, 298, if has_marker then "Your marker" else "No destination", "semibold", 44, WHITE)
-        words(LEFT - 3, 376, if metres ~= nil then long(metres) else "-", "bold", 96, WHITE, nil, 440)
-        words(RIGHT, 298, "Your lives", "regular", 26, GREY, "right")
-        words(RIGHT, 376, if metres ~= nil then tostring(Lives.count(metres)) else "-", "bold", 96, WHITE, "right")
-        words(LEFT, 456, "The event follows the selected GPS route.", "regular", 26, GREY, nil, RIGHT - LEFT)
-        words(LEFT, 492, "If you stray from it, you'll be reset on the route.", "regular", 26, GREY, nil, RIGHT - LEFT)
-        local aims = if metres ~= nil then Goals.count_for(metres) else nil
-        words(LEFT, 552, "Takedown targets", "regular", 26, GREY)
-        for i, medal in MEDALS do
-            card(LEFT + (i - 1) * 210, 576, 190, medal[1], if aims ~= nil then tostring(aims[i]) else "-", medal[2])
+        if listed and not on then
+            races_page()
+            return
         end
-        drift_row(742)
-        best_card(862)
+        sprite("emblem", LEFT, 48, 88, 88, WHITE, 1, 0, 0, 1, 1)
+        words(LEFT + 106, 74, NAME, "bold", 46, WHITE)
+        words(LEFT + 106, 116, "Pedal to the medal and meddle on the metal!", "regular", 24, GREY, nil, RIGHT - LEFT - 106)
+        if on then
+            words(LEFT, 200, "Race is on", "semibold", 40, WHITE)
+            card(LEFT, 236, 295, "Progress", Board.done .. "%")
+            card(LEFT + 315, 236, 295, "To go", long(math.max(TRACK_M - here.s, 0)))
+            card(LEFT, 398, 295, "Takedowns", takedowns .. " / " .. Goals.next())
+            card(LEFT + 315, 398, 295, "Lives", Lives.left .. " / " .. Lives.all)
+            button(570, "Restart event", true, focus == 1)
+            button(690, "Cancel event", true, focus == 2)
+            drift_row(850)
+            best_card(1010)
+            return
+        end
+        words(LEFT, 192, if has_marker then "Your marker" else "No destination", "semibold", 40, WHITE)
+        words(LEFT - 3, 260, if metres ~= nil then long(metres) else "-", "bold", 88, WHITE, nil, 440)
+        words(RIGHT, 192, "Your lives", "regular", 26, GREY, "right")
+        words(RIGHT, 260, if metres ~= nil then tostring(Lives.count(metres)) else "-", "bold", 88, WHITE, "right")
+        words(LEFT, 326, "The event follows the selected GPS route.", "regular", 26, GREY, nil, RIGHT - LEFT)
+        words(LEFT, 358, "If you stray from it, you'll be reset on the route.", "regular", 26, GREY, nil, RIGHT - LEFT)
+        local aims = if metres ~= nil then Goals.count_for(metres) else nil
+        words(LEFT, 408, "Takedown targets", "regular", 26, GREY)
+        for i, medal in MEDALS do
+            card(LEFT + (i - 1) * 210, 432, 190, medal[1], if aims ~= nil then tostring(aims[i]) else "-", medal[2])
+        end
         local why = missing()
         if note_left > 0 then
-            words(W / 2, 1003, note, "medium", 28, ORANGE, "center", RIGHT - LEFT)
+            words(W / 2, 604, note, "medium", 28, ORANGE, "center", RIGHT - LEFT)
         elseif why ~= nil then
-            words(W / 2, 1003, why, "medium", 28, GREY, "center", RIGHT - LEFT)
+            words(W / 2, 604, why, "medium", 28, GREY, "center", RIGHT - LEFT)
         end
-        button("Begin", why == nil)
+        button(630, "Begin", why == nil, focus == 1)
+        races_row(784)
+        drift_row(896)
+        best_card(1046)
     end
 
     -- A tile that opens a borrowed Weather screen, with ours over it.
@@ -4832,11 +5470,11 @@ App = (function()
 
     local function accept()
         look()
-        if on then
-            table.insert(pending, { stop = true, cancel = true })
-            M.away = 8.0 -- a second press would begin the next one
-        elseif M.away > 0 then
-            return
+        if M.away > 0 then
+            return -- a second press would begin the next one
+        elseif on then
+            table.insert(pending, if focus == 1 then { restart = true } else { stop = true, cancel = true })
+            M.away = 8.0
         else
             local why = missing()
             if why ~= nil then
@@ -4847,15 +5485,35 @@ App = (function()
             end
         end
     end
-    -- Up and down between the drift handling and the button, left and right change the handling.
+    -- Up and down between the button, the races (in a race: cancel) and the drift handling; left and right change the handling. In the list, left goes back.
     function M.press(way: string)
-        if way == "UP" then
-            focus = 1
+        if not on and Roam.why ~= nil then
+            return
+        end
+        if listed and not on then
+            if way == "LEFT" then
+                listed = false
+            elseif way == "UP" or way == "DOWN" then
+                at = (at - 1 + (if way == "UP" then -1 else 1)) % #RACES + 1
+                top = math.clamp(top, math.max(at - ROWS + 1, 1), at)
+                note_left = 0
+            elseif way == "ACCEPT" then
+                local race = RACES[at]
+                try("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32,f32,i32->", race.x, race.y, race.z, 0)
+                note, note_left = "The start is on your GPS", 3.0
+            end
+        elseif way == "UP" then
+            focus = if focus == 3 and (on or #RACES > 0) then 2 else 1
         elseif way == "DOWN" then
-            focus = 2
-        elseif way == "ACCEPT" and focus == 2 then
+            focus = if focus == 1 and (on or #RACES > 0) then 2 else 3
+        elseif focus == 2 and not on then
+            if way == "ACCEPT" or way == "RIGHT" then
+                listed = true
+                look_races()
+            end
+        elseif way == "ACCEPT" and focus < 3 then
             accept()
-        elseif focus == 1 then
+        elseif focus == 3 then
             Settings.turn_drift(if way == "LEFT" then -1 else 1)
         end
     end
@@ -4910,9 +5568,12 @@ App = (function()
             return
         elseif arg == OPENED then
             if not open and (launches() > 0 or now - ours_at < 0.5) then
-                open, pressed_at, focus = true, now, 2
+                open, pressed_at, focus, listed = true, now, 1, false
                 look()
             end
+        elseif arg == BACK and open and listed and not on then
+            try("UIEVENTS::EVENTS_UI_POP_MESSAGE", "u32->", CHANNEL) -- from the list back to the first page
+            listed = false
         elseif arg == CLOSED or arg == BACK then
             open = false
         elseif open then
@@ -4922,6 +5583,8 @@ App = (function()
     end
 
     M.away = 0.0 -- seconds left to get the phone put away
+    local PHONE = vise.joaat("INPUT_PHONE")
+    local locked = false
     local next_press = 0.0
     function M.tick(dt: number)
         now += dt
@@ -4943,12 +5606,23 @@ App = (function()
             ours_at = -1.0 -- only scrolled past
         end
         messages()
+        local lock = not on and Roam.why ~= nil
+        if tile ~= nil and lock ~= locked then
+            locked = lock
+            local fine, did, wrong = pcall(g.phone.app_lock, tile, lock)
+        end
         note_left -= dt
         if open and g.phone.is_open() == false then
             open = false
         end
+        if on and (busy or Intro.left > 0) then -- while a race is being set up the phone goes away, however the race was started, and stays there
+            try("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, PHONE, true)
+            if M.away <= 0 and Racer.phone_out() then
+                M.away = 8.0
+            end
+        end
         if M.away > 0 then
-            M.away = if g.phone.is_open() == false then 0.0 else M.away - dt
+            M.away = if not Racer.phone_out() then 0.0 else M.away - dt
             if M.away > 0 and now > next_press then
                 next_press = now + 0.6
                 try("PAD::SET_CONTROL_VALUE_NEXT_FRAME", "i32,u32,f32->b", 0, vise.joaat("INPUT_GAME_MENU_CANCEL"), 1.0)
@@ -4976,25 +5650,27 @@ App = (function()
     return M
 end)()
 
-vise.on_tick(function(dt: number)
-    if not vise.native.available() then
-        return
-    end
-    clock += dt
+local function frame(dt: number)
     if on then
         environment(false)
     end
     Screen.step(dt)
     Marks.step()
     Dot.step()
-    Sparks.step(dt)
     Banner.load_step()
+    Screen.under(dt)
+    Sparks.step(dt)
     Banner.step()
+    Screen.over()
     Effects.step(dt, down_at ~= nil and not Respawn.placed or slow_until ~= nil)
     Course.pin_back()
+    if on then
+        Course.arrows.step()
+    end
     if busy then
         return
     end
+    Spawns.tidy()
     local p = table.remove(pending, 1)
     if p ~= nil then
         command(p)
@@ -5006,26 +5682,54 @@ vise.on_tick(function(dt: number)
             Sparks.look(dt)
         end
     else
+        if Racer.owed ~= nil and clock > Racer.owed_at then
+            local car = Racer.owed :: string
+            Racer.owed = nil
+            if alive(car) then
+                Racer.give_back(car)
+            end
+        end
+        if #Racer.riders > 0 and clock > Racer.safe_till then
+            Racer.free_riders()
+        end
         Roam.step(dt)
+        Races.step(dt)
+    end
+end
+vise.on_tick(function(dt: number)
+    if vise.native.available() then
+        clock += dt
+        Guard.rest -= dt
+        if on or Guard.rest <= 0 then
+            Guard.run("race", frame, dt)
+        end
     end
 end)
 
 -- On its own, so the phone goes on while the race is being set up.
 vise.on_tick(function(dt: number)
     if vise.native.available() then
-        App.tick(dt)
+        Guard.run("phone", App.tick, dt)
     end
 end)
 
 vise.on_unload(function()
     App.unload()
     stop("unload")
+    if alive(Racer.owed) then
+        Racer.give_back(Racer.owed :: string)
+    end
+    Racer.free_riders()
+    Races.clear()
+    pcall(GameUI.map.remove_style, "road_rage_near")
+    pcall(GameUI.map.remove_style, "road_rage_race")
+    pcall(GameUI.map.remove_row, "road_rage")
     Roam.leave()
     pcall(GameUI.map.remove_style, "road_rage_rival")
     Effects.stop()
     Held.release()
 end)
 
-log("1.1 loaded")
+log("1.2 loaded")
 
 

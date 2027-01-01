@@ -1,31 +1,37 @@
 # Road Rage
 
-**Pedal to the medal and meddle on the metal!** Set a marker anywhere on the map and race to it against five rivals who want you off the road. Take out enough of them before the finish for bronze, silver or gold.
+**Pedal to the medal and meddle on the metal!** Pick one of 18 races on the map, or set a marker anywhere and race to it, against five rivals who want you off the road. Take out enough of them before the finish for bronze, silver or gold.
 
-It starts from an app on your phone, and the race clock, map route and big titles are the game's own.
+Your races and results are in an app on your phone, and the race clock, map route and big titles are the game's own.
 
 
 ## Start a race
 
-Get in a car, set a marker on your map and open **Road Rage** on your phone.
+**From the map:** drive to one of the 18 race icons, stop there, then hold gas and brake for two seconds. They're 4.7 to 9.9 km long.
 
-| Your race | Drift handling |
+**To your own marker:** get in a car, set a marker on your map, open **Road Rage** on your phone and press **Begin**.
+
+| Your marker | Races on the map |
 | :---: | :---: |
-| ![Distance, lives and takedown targets](docs/app.jpg) | ![Choosing the drift handling](docs/app_drift.jpg) |
-| Distance, lives, targets and your best result on this route. | Press up to reach it, then left or right. |
+| ![Distance, lives and takedown targets](docs/app.jpg) | ![List of the races with medals and times](docs/races.jpg) |
+| Distance, lives, targets and your best result on this route. Drift handling is here too. | All 18 with your medal and time. **Set GPS** shows you the way to the start. |
 
 ![Get ready](docs/get_ready.jpg)
 
-The race follows the GPS route. Stray too far and you're put back on it. Traffic, police and weapons are disabled until it's over, and your fuel isn't used.
+A race to your marker follows the GPS route. Stray too far from any route and you're put back on it. Traffic is thin, police and weapons are disabled until it's over, and your fuel isn't used.
 
-To quit, press **Cancel event** in the app or get out of the car.
+Races only start in free roam: not during missions or with the police after you. To quit, press **Cancel event** in the app or get out of the car. **Restart event** is there too.
 
 ## Road? Rage!
 
 ![Rivals on the highway](docs/race.jpg)
 
-White dots are rivals, the pink dot is the next checkpoint. Some rivals race ahead and block you, the others hunt you from behind. 
-There are indicators on the bottom right: how far along the route you are, your takedowns and the next medal's target, as well as elapsed time.
+White dots are rivals, the pink column is the next checkpoint. Some rivals race ahead and block you, the others hunt you from behind. 
+Your progress is at the top. On the bottom right are your takedowns with the next medal's target, and the elapsed time.
+
+![Arrows at a bend](docs/arrows.jpg)
+
+Arrows mark the sharper bends. Don't crawl: the slower you go, the harder they come for you.
 
 | Slam! | Rubbin' |
 | :---: | :---: |
@@ -56,11 +62,11 @@ Every wreck costs a life, and longer routes give you more of them. **Lose the la
 
 ![Bronze](docs/finish.jpg)
 
-The app keeps your best result for every route: medal first, then takedowns, then time.
+Carry on or restart right from the finish. The app keeps your best result for every route: medal first, then takedowns, then time.
 
 ## Drifting
 
-At speed, **brake and steer together** to break the tail loose, then hold the slide with gas and steering.
+At speed, **brake and steer together** to break the tail loose, then hold the slide with gas and steering. **The handbrake** tightens a drift, and with steering it starts one too.
 
 | Setting | What it does |
 | --- | --- |
@@ -70,18 +76,19 @@ At speed, **brake and steer together** to break the tail loose, then hold the sl
 
 ## Install
 
-1. Download `Road-Rage-1.1.zip` from Releases.
+1. Download `Road-Rage-1.2.zip` from Releases.
 2. Close the game.
-3. Unzip it into your game folder, so that `scripts` merges with yours. VISE's own `scripts\lib` has to be there.
+3. Unzip it into your game folder, so that `scripts` merges with yours. VISE's own `scripts\lib` has to be there. 1.2 is made for VISE 1.2.6, so update an older one first.
 4. Start the game and load your save.
 
 | File | Description |
 | --- | --- |
 | `scripts\road_rage.luau` | The mod. The list at the top has every setting, with a note on each |
-| `scripts\road_rage\` | Pictures for the banners and the phone app |
+| `scripts\lib\road_rage_*.luau` | The races, arrows and letters. The mod needs all three |
+| `scripts\road_rage\` | Pictures for the banners, the phone app and the map |
 | `scripts\road_rage\sounds\` | Empty, for your own sounds |
 
-**To remove the mod,** close the game and delete `road_rage.luau` and the `road_rage` folder. Your results are in `scripts\.data\road_rage.json`.
+**To remove the mod,** close the game and delete `road_rage.luau`, the `road_rage` folder and the three `road_rage_*.luau` files in `scripts\lib`. Your results are in `scripts\.data\road_rage.json`.
 
 ## Add your own sounds
 
@@ -107,7 +114,7 @@ Too loud or too quiet? Change `sound_v` near the top of `road_rage.luau`.
 
 ## Known limits
 
-- The race takes whatever route the GPS picks, so a dirt track can turn up on the way.
+- A race to your marker takes whatever route the GPS picks, so a dirt track can turn up on the way.
 - Some cars slide much better than others.
 - The marker has to be at least 450 m away.
 
